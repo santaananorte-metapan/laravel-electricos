@@ -1,97 +1,46 @@
-<section class="content">
-    <div class="container-fluid">
-        <div class="row">
-            <div class="col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <table id="tabla" class="table table-bordered table-striped">
-                            <thead>
-                            <tr>
-                                <th style="width: 10%">Fecha</th>
-                                <th style="width: 10%">Código</th>
-                                <th style="width: 20%">Herramienta</th>
-                                <th style="width: 15%">Descripción</th>
-                                <th style="width: 8%">Cantidad Entregada</th>
-
-                                <th style="width: 10%">Opciones</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-
-                            @foreach($listado as $dato)
-                                <tr>
-                                    <td>{{ $dato->fechaFormat }}</td>
-                                    <td>{{ $dato->codigo }}</td>
-                                    <td>{{ $dato->nomherra }}</td>
-                                    <td>{{ $dato->descripcion }}</td>
-                                    <td>{{ $dato->cantidad }}</td>
-
-                                    <td>
-                                        <button type="button" class="btn btn-success btn-xs" onclick="modalReingreso({{ $dato->id }})">
-                                            <i class="fas fa-edit" title="Reingreso"></i>&nbsp; Reingreso
-                                        </button>
-
-                                        <br><br>
-
-                                        <button type="button" class="btn btn-danger btn-xs" onclick="modalDescartar({{ $dato->id }})">
-                                            <i class="fas fa-edit" title="Descartar"></i>&nbsp; Descartar
-                                        </button>
-
-                                    </td>
-                                </tr>
-                            @endforeach
-
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
+<table id="tabla" class="table table-bordered table-striped">
+    <thead>
+    <tr>
+        <th style="width: 9%">Fecha</th>
+        <th style="width: 9%"># Salida</th>
+        <th style="width: 17%">Herramienta</th>
+        <th style="width: 13%">Quien Recibe</th>
+        <th style="width: 13%">Quien Entrega</th>
+        <th style="width: 13%">Descripción</th>
+        <th style="width: 11%" class="text-right">Pendiente</th>
+        <th style="width: 15%" class="text-center">Opciones</th>
+    </tr>
+    </thead>
+    <tbody>
+    @foreach($listado as $dato)
+        <tr data-fecha="{{ $dato->fecha }}" data-pendiente="{{ $dato->cantidad }}"
+            data-herramientas="{{ json_encode([$dato->id_herramienta => $dato->nomherra . ($dato->codigo ? ' (' . $dato->codigo . ')' : '')], JSON_FORCE_OBJECT) }}"
+            data-recibe="{{ $dato->idrecibe }}" data-recibe-nombre="{{ $dato->quienrecibe }}"
+            data-entrega="{{ $dato->identrega }}" data-entrega-nombre="{{ $dato->quienentrega }}"
+            data-texto="{{ implode(' ', [$dato->nomherra, '(' . $dato->codigo . ')', $dato->num_salida, $dato->quienrecibe, $dato->quienentrega, $dato->descripcion, $dato->fechaFormat]) }}">
+            <td data-order="{{ $dato->fecha }}">{{ $dato->fechaFormat }}</td>
+            <td>{{ $dato->num_salida }}</td>
+            <td>
+                <strong>{{ $dato->nomherra }}</strong>
+                @if($dato->codigo)<small class="d-block text-muted">{{ $dato->codigo }}</small>@endif
+            </td>
+            <td>{{ $dato->quienrecibe }}</td>
+            <td>{{ $dato->quienentrega }}</td>
+            <td>{{ $dato->descripcion }}</td>
+            <td class="text-right font-weight-bold">{{ $dato->cantidad }}</td>
+            <td class="text-center text-nowrap">
+                <button type="button" class="btn btn-success btn-xs" onclick="modalReingreso({{ $dato->id }})">
+                    <i class="fas fa-undo"></i> Reingreso
+                </button>
+                <button type="button" class="btn btn-danger btn-xs ml-1" onclick="modalDescartar({{ $dato->id }})">
+                    <i class="fas fa-trash"></i> Descartar
+                </button>
+            </td>
+        </tr>
+    @endforeach
+    </tbody>
+</table>
 
 <script>
-    $(function () {
-        $("#tabla").DataTable({
-            "paging": true,
-            "lengthChange": true,
-            "order": [[0, 'asc']],
-            "searching": true,
-            "ordering": true,
-            "info": true,
-            "autoWidth": false,
-            "pagingType": "full_numbers",
-            "lengthMenu": [[500, -1], [500, "Todo"]],
-            "language": {
-
-                "sProcessing": "Procesando...",
-                "sLengthMenu": "Mostrar _MENU_ registros",
-                "sZeroRecords": "No se encontraron resultados",
-                "sEmptyTable": "Ningún dato disponible en esta tabla",
-                "sInfo": "Mostrando registros del _START_ al _END_ de un total de _TOTAL_ registros",
-                "sInfoEmpty": "Mostrando registros del 0 al 0 de un total de 0 registros",
-                "sInfoFiltered": "(filtrado de un total de _MAX_ registros)",
-                "sInfoPostFix": "",
-                "sSearch": "Buscar:",
-                "sUrl": "",
-                "sInfoThousands": ",",
-                "sLoadingRecords": "Cargando...",
-                "oPaginate": {
-                    "sFirst": "Primero",
-                    "sLast": "Último",
-                    "sNext": "Siguiente",
-                    "sPrevious": "Anterior"
-                },
-                "oAria": {
-                    "sSortAscending": ": Activar para ordenar la columna de manera ascendente",
-                    "sSortDescending": ": Activar para ordenar la columna de manera descendente"
-                }
-
-            },
-            "responsive": true, "lengthChange": true, "autoWidth": false,
-        });
-    });
-
-
+    iniciarTabla(7, 'No hay herramientas pendientes de reingreso');
 </script>

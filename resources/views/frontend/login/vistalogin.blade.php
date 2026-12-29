@@ -1,151 +1,98 @@
-<!DOCTYPE html>
-<html lang="es">
+@extends('frontend.login.layout')
 
-<head>
-    <title>Santa Ana Norte</title>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="stylesheet" href="{{ asset('css/login/bootstrap.min.css') }}">
+@section('titulo', 'Iniciar sesión')
 
-    <!-- icono del sistema -->
-    <link href="{{ asset('images/icono-sistema.png') }}" rel="icon">
-    <!-- libreria -->
-    <link href="{{ asset('plugins/fontawesome-free/css/all.min.css') }}" type="text/css" rel="stylesheet" />
+@section('contenido')
+    @if (session('estado'))
+        <div class="alert alert-success">{{ session('estado') }}</div>
+    @endif
 
-    <!-- estilo de toast -->
-    <link href="{{ asset('css/toastr.min.css') }}" rel="stylesheet">
-    <!-- estilo de sweet -->
-    <link href="{{ asset('css/sweetalert2.min.css') }}" rel="stylesheet">
+    <h1>Iniciar sesión</h1>
+    <p class="hint">Ingrese su usuario y contraseña</p>
 
-    <link href="{{ asset('css/buttons_estilo.css') }}" rel="stylesheet">
+    <form onsubmit="event.preventDefault(); login();" autocomplete="off">
+        <div class="field">
+            <label for="usuario">Usuario<span class="req">*</span></label>
+            <input class="input" id="usuario" maxlength="100" autocomplete="off" type="text" autofocus>
+        </div>
 
-
-    <style>
-        html, body {
-            height: 100%;
-        }
-        body {
-            font-family: 'Roboto', sans-serif;
-            background-image: url({{ asset('images/fondo3.jpg') }});
-        }
-
-        .demo-container {
-            height: 100%;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .btn-lg {
-            padding: 12px 26px;
-            font-size: 14px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            text-transform: uppercase;
-        }
-        ::placeholder {
-            font-size:14px;
-            letter-spacing:0.5px;
-        }
-
-        .form-control-lg {
-            font-size: 16px;
-            padding: 25px 20px;
-        }
-        .font-500{
-            font-weight:500;
-        }
-        .image-size-small{
-            width:200px;
-            margin:0 auto;
-        }
-        .image-size-small img{
-            width:200px;
-            margin-bottom:-70px;
-        }
-    </style>
-</head>
-
-<body>
-<div class="container">
-    <div>
-        <div class="demo-container" style="margin-top: 30px">
-            <div class="container">
-                <div class="row">
-                    <div class="col-lg-6 col-12 mx-auto">
-
-                        <div class="p-5 bg-white rounded shadow-lg">
-                            <div class="text-center image-size-small position-relative">
-                                <img src="{{ asset('images/logosantaananorte.png') }}" class=" p-2">
-                            </div>
-                            <h3 class="mb-2 text-center pt-5"><strong>&nbsp;</strong></h3>
-                            <p class="text-center lead" style="font-weight: bold">BODEGA DE REPUESTOS ELÉCTRICOS</p>
-                            <form>
-                                <label style="margin-top: 10px" class="font-500">Usuario</label>
-                                <input class="form-control form-control-lg mb-3" id="usuario" autocomplete="off" type="text">
-                                <label class="font-500">Contraseña</label>
-                                <input class="form-control form-control-lg" id="password" type="password">
-
-                                <input type="button" value="ACCEDER" style="margin-top: 25px; width: 100%; font-weight: bold" onclick="login()" class="button button-uppercase button-primary button-pill">
-                            </form>
-                        </div>
-                    </div>
-                </div>
+        <div class="field">
+            <label for="password">Contraseña<span class="req">*</span></label>
+            <div class="input-group">
+                <input class="input" id="password" maxlength="100" autocomplete="new-password" type="password">
+                <button type="button" class="toggle-pass" id="togglePass" aria-label="Mostrar contraseña" onclick="togglePassword()">
+                    <i class="fas fa-eye"></i>
+                </button>
             </div>
         </div>
-    </div>
-</div>
 
-<script src="{{ asset('js/jquery.min.js') }}" type="text/javascript"></script>
-<script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-<script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-<script src="{{ asset('js/sweetalert2.all.min.js') }}" type="text/javascript"></script>
-<script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
+        <button type="submit" class="btn-login" id="btn-login">Iniciar sesión</button>
+    </form>
+@endsection
 
+@section('enlace')
+    <a href="{{ route('password.request') }}">¿Olvidó su contraseña?</a>
+@endsection
 
+@push('js')
 <script type="text/javascript">
 
-    // onkey Enter
-    var input = document.getElementById("password");
-    input.addEventListener("keyup", function(event) {
-        if (event.keyCode === 13) {
-            event.preventDefault();
-            login();
-        }
-    });
+    // mostrar / ocultar contraseña
+    function togglePassword() {
+        var input = document.getElementById('password');
+        var btn = document.getElementById('togglePass');
+        var visible = input.type === 'text';
+        input.type = visible ? 'password' : 'text';
+        btn.innerHTML = visible ? '<i class="fas fa-eye"></i>' : '<i class="fas fa-eye-slash"></i>';
+        btn.setAttribute('aria-label', visible ? 'Mostrar contraseña' : 'Ocultar contraseña');
+    }
+
+    // bloquea / libera el botón mientras se espera al servidor
+    var enviando = false;
+    function bloquearBoton(bloquear) {
+        enviando = bloquear;
+        var btn = document.getElementById('btn-login');
+        btn.disabled = bloquear;
+        btn.innerHTML = bloquear ? '<i class="fas fa-spinner fa-spin"></i> Verificando...' : 'Iniciar sesión';
+    }
 
     // inicio de sesion
     function login() {
+
+        if (enviando) return;
 
         var usuario = document.getElementById('usuario').value;
         var password = document.getElementById('password').value;
 
         if(usuario === ''){
-            toastr.error('Usuario es requerido');
+            toastr.error('usuario es requerido');
             return;
         }
 
         if(password === ''){
-            toastr.error('Contraseña es requerida');
+            toastr.error('contraseña es requerida');
             return;
         }
 
+        bloquearBoton(true);
         openLoading();
 
         let formData = new FormData();
         formData.append('usuario', usuario);
         formData.append('password', password);
 
-        // alcaelectrica/admin/login
-
-        axios.post('/alcaelectrica.com/admin/login', formData, {
+        axios.post("{{ url('/login') }}", formData, {
         })
             .then((response) => {
                 closeLoading();
                 verificar(response);
+                // si entra, el botón queda bloqueado mientras redirige
+                if (response.data.success !== 1) bloquearBoton(false);
             })
             .catch((error) => {
                 toastr.error('error al iniciar sesión');
                 closeLoading();
+                bloquearBoton(false);
             });
     }
 
@@ -153,35 +100,18 @@
     function verificar(response) {
 
         if (response.data.success === 0) {
-            toastr.error('Validación incorrecta')
+            toastr.error('validación incorrecta')
         } else if (response.data.success === 1) {
             window.location = response.data.ruta;
         } else if (response.data.success === 2) {
-            toastr.error('Contraseña incorrecta');
+            toastr.error('Datos incorrectos');
         } else if (response.data.success === 3) {
-            toastr.error('Usuario no encontrado')
-        } else if (response.data.success === 5) {
-            Swal.fire({
-                title: 'Usuario Bloqueado',
-                text: "Contactar a la administración",
-                icon: 'info',
-                showCancelButton: false,
-                confirmButtonColor: '#28a745',
-                cancelButtonColor: '#d33',
-                confirmButtonText: 'Aceptar',
-            }).then((result) => {
-                if (result.isConfirmed) {
-
-                }
-            })
-        }
-        else {
-            toastr.error('Error al iniciar sesión');
+            toastr.error('usuario no encontrado')
+        } else {
+            toastr.error('error al iniciar sesión');
         }
     }
 
 
 </script>
-</body>
-
-</html>
+@endpush

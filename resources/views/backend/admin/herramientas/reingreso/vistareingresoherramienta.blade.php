@@ -1,46 +1,21 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@section('titulo', 'Reingreso de Herramienta')
 
-<style>
-    table{
-        /*Ajustar tablas*/
-        table-layout:fixed;
-    }
-    .select2-container{
-        height: 30px !important;
-    }
-
-
-</style>
-
+@section('content')
 <div id="divcontenedor" style="display: none">
 
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Reingreso de Herramienta</h1>
-        </div>
-    </section>
 
     <section class="content">
         <div class="container-fluid">
             <div class="card card-gray-dark">
                 <div class="card-header">
-                    <h3 class="card-title">Listado Herramientas</h3>
+                    <h3 class="card-title">Herramientas pendientes de reingreso</h3>
                 </div>
                 <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-12">
-                            <div id="tablaDatatable">
-                            </div>
-                        </div>
-                    </div>
+                    @include('backend.admin.herramientas.filtros.formulario', ['campos' => ['herramienta', 'recibe', 'entrega', 'desde', 'hasta']])
+
+                    <div id="tablaDatatable"></div>
                 </div>
             </div>
         </div>
@@ -96,7 +71,7 @@
                             <div class="col-md-3">
                                 <div class="form-group">
                                     <label>Cantidad a Reingresar a Bodega:</label>
-                                    <input type="number" min="1" class="form-control" autocomplete="off" id="cantidad-reingresar" maxlength="10">
+                                    <input type="number" min="0.01" step="0.01" class="form-control" autocomplete="off" id="cantidad-reingresar" maxlength="10">
                                 </div>
                             </div>
 
@@ -156,7 +131,7 @@
                             <div class="col-md-3">
                                 <div class="form-group">
                                     <label>Cantidad a Descartar:</label>
-                                    <input type="number" min="1" class="form-control" autocomplete="off" id="cantidad-descartar" maxlength="10">
+                                    <input type="number" min="0.01" step="0.01" class="form-control" autocomplete="off" id="cantidad-descartar" maxlength="10">
                                 </div>
                             </div>
 
@@ -178,53 +153,14 @@
 
 
 </div>
+@endsection
 
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
-
-    <script type="text/javascript">
-        $(document).ready(function(){
-            var ruta = "{{ URL::to('/admin/inventario/reingreso/herramientas/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-
-            $('#select-unidad-nuevo').select2({
-                theme: "bootstrap-5",
-                "language": {
-                    "noResults": function(){
-                        return "Busqueda no encontrada";
-                    }
-                },
-            });
-
-            $('#select-unidad-editar').select2({
-                theme: "bootstrap-5",
-                "language": {
-                    "noResults": function(){
-                        return "Busqueda no encontrada";
-                    }
-                },
-            });
-
-            document.getElementById("divcontenedor").style.display = "block";
-        });
-    </script>
+    @include('backend.admin.herramientas.filtros.funciones', ['ruta' => url('/admin/inventario/reingreso/herramientas/tabla')])
+    @include('backend.admin.herramientas.filtros.pendientes')
 
     <script>
-
-        function recargar(){
-            var ruta = "{{ url('/admin/inventario/reingreso/herramientas/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-        }
+        $(function () { document.getElementById("divcontenedor").style.display = "block"; });
 
         // información para ver la cantidad que debe reingresar
         function modalReingreso(id){
@@ -263,15 +199,15 @@
             var cantidadRe = document.getElementById('cantidad-reingresar').value;
             var descripcion = document.getElementById('descripcion-reingreso').value;
 
-            var reglaNumeroEntero = /^[0-9]\d*$/;
+            var reglaCantidad = /^(\d+(\.\d{1,2})?|\.\d{1,2})$/;
 
             if(cantidadRe === ''){
                 toastr.error('Cantidad de Reingreso es requerido');
                 return;
             }
 
-            if(!cantidadRe.match(reglaNumeroEntero)) {
-                toastr.error('Cantidad de Reingreso debe ser número Entero y no Negativo');
+            if(!cantidadRe.match(reglaCantidad)) {
+                toastr.error('Cantidad de Reingreso debe ser un número positivo con máximo 2 decimales');
                 return;
             }
 
@@ -374,15 +310,15 @@
             var cantidadRe = document.getElementById('cantidad-descartar').value;
             var descripcion = document.getElementById('descripcion-descartar').value;
 
-            var reglaNumeroEntero = /^[0-9]\d*$/;
+            var reglaCantidad = /^(\d+(\.\d{1,2})?|\.\d{1,2})$/;
 
             if(cantidadRe === ''){
                 toastr.error('Cantidad a Descartar es requerido');
                 return;
             }
 
-            if(!cantidadRe.match(reglaNumeroEntero)) {
-                toastr.error('Cantidad a Descartar debe ser número Entero y no Negativo');
+            if(!cantidadRe.match(reglaCantidad)) {
+                toastr.error('Cantidad a Descartar debe ser un número positivo con máximo 2 decimales');
                 return;
             }
 
@@ -456,6 +392,4 @@
 
 
     </script>
-
-
 @endsection

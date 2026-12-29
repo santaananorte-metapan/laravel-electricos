@@ -1,0 +1,71 @@
+/* Diseño común del panel de la Unidad Eléctrica (mismo estilo que Ingeniería y Petreos) */
+
+.content-wrapper { background: #f4f6f9; }
+.content-wrapper > .content .content { padding: 0; }
+
+/* Encabezado de la pantalla */
+.encabezado-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: 0 .5rem; }
+.encabezado-panel h1 { font-size: 1.6rem; font-weight: 600; margin: 0; }
+.encabezado-panel .botones { display: flex; flex-wrap: wrap; gap: .5rem; }
+.content .content-header { padding: 0 .5rem .75rem; }
+.content .content-header h2 { font-size: 1.2rem; font-weight: 600; color: #1a3a6b; margin: 0; }
+
+/* Tarjetas con encabezado azul */
+.content .card { border: 0; border-radius: 10px; box-shadow: 0 2px 18px rgba(33, 86, 175, .13); margin-bottom: 20px; }
+.content .card:not(.card-info) > .card-header { background: linear-gradient(135deg, #1a3a6b 0%, #2156af 100%); color: #fff; border: 0; border-radius: 10px 10px 0 0; padding: 12px 18px; }
+.content .card > .card-header .card-title { color: #fff; font-size: 14px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+/* Tarjetas dentro de otra tarjeta (listados cargados aparte): sin marco propio */
+.content .card .card, .content .callout .card { box-shadow: none; margin-bottom: 0; }
+.content #tablaDatatable .card-body, .content #tablaDatatable .container-fluid { padding: 0; }
+
+/* Etiquetas de los formularios */
+.content .form-group > label, .modal .form-group > label { font-size: 11px; font-weight: 700; color: #5b6a8a !important; text-transform: uppercase; letter-spacing: .06em; }
+
+/* Listados y tablas de detalle */
+.content table.table { background: #fff; }
+.content table.table thead th { background: #2f6bc9; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; border-color: #2f6bc9; vertical-align: middle; }
+.content table.table tbody td { font-size: 14px; vertical-align: middle; overflow-wrap: anywhere; }
+.content table.table-striped tbody tr:nth-of-type(odd) { background: #f7f9fd; }
+.content table#matriz { width: 100%; margin: 0 !important; }
+.dataTables_wrapper .dataTables_length select { width: auto; display: inline-block; }
+.dataTables_wrapper .dataTables_filter { text-align: right; }
+.dataTables_wrapper .dataTables_filter input { width: 220px; display: inline-block; margin-left: .4rem; }
+.dataTables_wrapper .dataTables_info { padding-top: 1rem; color: #6b7280; font-size: .9rem; }
+.dataTables_wrapper .dataTables_paginate { padding-top: .75rem; }
+.dataTables_wrapper .dataTables_paginate .pagination { justify-content: flex-end; }
+.dataTables_wrapper .dataTables_paginate .page-link { padding: .25rem .55rem; font-size: .8rem; line-height: 1.4; }
+
+/* Ventanas */
+.modal .modal-content { border: 0; border-radius: 10px; }
+.modal .modal-header { background: #2156af; color: #fff; border-radius: 10px 10px 0 0; }
+.modal .modal-title { font-size: 1.15rem; font-weight: 600; }
+.modal .modal-header .close { color: #fff; text-shadow: none; opacity: .9; }
+.modal .modal-body .card-body { padding: .25rem; }
+
+/* Pantallas de reportes */
+.content .callout { border: 0; border-radius: 10px; padding: 0; box-shadow: 0 2px 18px rgba(33, 86, 175, .13); }
+.content .callout > h5 { background: linear-gradient(135deg, #1a3a6b 0%, #2156af 100%); color: #fff; font-size: 14px; font-weight: 700 !important; letter-spacing: .05em; text-transform: uppercase; margin: 0; padding: 14px 18px; border-radius: 10px 10px 0 0; }
+.content .callout > h5 i { margin-right: .4rem; }
+.content .callout h6 { color: #1a3a6b; font-weight: 700; border-top: 1px solid #e4eaf5; padding-top: 14px; }
+.content .info-box { box-shadow: none !important; border: 1px solid #e4eaf5; border-radius: 8px; }
+
+/* Resultados de los buscadores de material y herramienta */
+.droplista .dropdown-menu { max-height: 300px; overflow-y: auto; }
+
+@media (max-width: 767.98px) {
+    .dataTables_wrapper .dataTables_filter { text-align: left; }
+    .content #tablaDatatable { overflow-x: auto; }
+    .content #tablaDatatable table { min-width: 560px; }
+    .content .card > table#matriz { min-width: 620px; }
+    .content .card:has(> table#matriz) { overflow-x: auto; }
+}
+
+/* Datos del material en su detalle */
+.content .ficha-material { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; padding: 14px 18px; background: #fff; }
+.ficha-material label { display: block; margin: 0; font-size: 11px; font-weight: 700; color: #5b6a8a; text-transform: uppercase; letter-spacing: .06em; }
+.ficha-material span { font-size: 1.05rem; font-weight: 600; }
+
+/* Botones que generan un PDF */
+.content .btn-pdf { align-self: center; margin: 6px; border: 1px solid #c9d5ec; border-radius: 8px; background: #fff; color: #1a3a6b; font-weight: 600; white-space: nowrap; }
+.content .btn-pdf:hover, .content .btn-pdf:focus { background: #eef3fc; border-color: #2156af; }
+.content .btn-pdf img { margin-right: 6px; }

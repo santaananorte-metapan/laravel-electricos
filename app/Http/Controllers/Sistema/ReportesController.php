@@ -1,0 +1,8697 @@
+<?php
+
+namespace App\Http\Controllers\Sistema;
+
+use App\Http\Controllers\Controller;
+use App\Models\Departamentos;
+use App\Models\Entradas;
+use App\Models\EntradasDetalle;
+use App\Models\InformacionGeneral;
+use App\Models\Materiales;
+use App\Models\Salidas;
+use App\Models\SalidasDetalle;
+use App\Models\TipoProyecto;
+use App\Models\Transferencia;
+use App\Models\TransferenciaDetalle;
+use App\Support\Firmas;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+
+class ReportesController extends Controller
+{
+
+
+    public function pdfQueHaSalidoProyectos($idproy, $desde, $hasta, $tipo)
+    {
+        $infoProyecto = TipoProyecto::find($idproy);
+        $fechaHoy = Carbon::now('America/El_Salvador')->format('d-m-Y');
+
+        $sinFecha = ($desde === 'null' || $desde === '' || $hasta === 'null' || $hasta === '');
+
+        $logoalcaldia = 'images/logo.png';
+
+        if (!$sinFecha) {
+            $start = date('Y-m-d 00:00:00', strtotime($desde));
+            $end = date('Y-m-d 23:59:59', strtotime($hasta));
+            $fechaLabel = date("d-m-Y", strtotime($desde)) . "  -  " . date("d-m-Y", strtotime($hasta));
+        } else {
+            $fechaLabel = "Todas las fechas";
+        }
+
+        $encabezado = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000; padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE DE MATERIALES ENTREGADOS
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table><br>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:4px;'>
+<tr>
+    <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+               font-weight:bold; background:#f5f5f5; vertical-align:top;'>
+        PROYECTO DE ORIGEN DE LOS MATERIALES
+    </td>
+    <td style='border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+        " . e($infoProyecto->nombre ?? '') . "
+    </td>
+</tr>
+</table>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:8px;'>
+<tr>
+    <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+               font-weight:bold; background:#f5f5f5;'>
+        PERIODO
+    </td>
+    <td style='width:43%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+        $fechaLabel
+    </td>
+    <td style='width:20%;'></td>
+    <td style='width:7%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+               font-weight:bold; background:#f5f5f5; text-align:center;'>
+        FECHA
+    </td>
+    <td style='width:8%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px; text-align:center;'>
+       $fechaHoy
+    </td>
+</tr>
+</table>
+";
+
+        // Estilo de la línea de reingreso (gris, debajo de la fila de salida)
+        $estiloReingreso = "font-size:11px; color:#555; background:#f2f2f2; font-style:italic; padding:3px 6px;";
+
+        // Sin movimientos: que el reporte lo diga en vez de salir solo con ceros
+        $hayDatos = Salidas::where('id_tipoproyecto', $idproy)
+            ->when(!$sinFecha, fn ($q) => $q->whereBetween('fecha', [$start, $end]))
+            ->exists();
+        if (!$hayDatos) {
+            $encabezado .= "<p style='font-family:Arial; font-size:13px; color:#888; padding:20px; text-align:center;'>
+            No hay salidas para este proyecto en el rango seleccionado.</p>";
+        }
+
+        // ─── TIPO 1: JUNTOS ───────────────────────────────────────────
+        if ($tipo == 1) {
+
+            $query = Salidas::where('id_tipoproyecto', $idproy);
+            if (!$sinFecha) {
+                $query->whereBetween('fecha', [$start, $end]);
+            }
+            $idsSalidas = $query->orderBy('fecha', 'ASC')->pluck('id');
+
+            $detalles = SalidasDetalle::with([
+                'entradaDetalle.material.unidadMedida',
+                'entradaDetalle.material.objetoEspecifico',
+            ])
+                ->whereIn('id_salida', $idsSalidas)
+                ->get();
+
+            // Total reingresado por línea de salida
+            $reingresos = $this->reingresadoPorDetalle($detalles->pluck('id'));
+
+            $dataArray = [];
+            $sumaTotalCantidad = 0;
+            $totalReingresado  = 0;
+            $valorReingresado  = 0;
+
+            foreach ($detalles as $det) {
+                $entDet = $det->entradaDetalle;
+                if (!$entDet || !$entDet->material) continue;
+
+                $idMat  = $entDet->id_material;
+                $precio = (float) ($entDet->precio ?? 0);
+                $reing  = (int) ($reingresos[$det->id] ?? 0);
+
+                $clave = $idMat . '|' . number_format($precio, 4, '.', '');
+
+                if (!isset($dataArray[$clave])) {
+                    $dataArray[$clave] = [
+                        'nombre'      => $entDet->material->nombre ?? '',
+                        'medida'      => $entDet->material->unidadMedida->nombre ?? '',
+                        'codigo'      => $entDet->codigo ?? '',
+                        'objespec'    => $entDet->material->objetoEspecifico->codigo ?? 'SIN-CODIGO',
+                        'cantidad'    => 0,   // lo que SALIÓ
+                        'reingresado' => 0,
+                        'total'       => 0,
+                        'precio'      => $precio,
+                    ];
+                }
+
+                $dataArray[$clave]['cantidad']    += $det->cantidad_salida;
+                $dataArray[$clave]['reingresado'] += $reing;
+                $dataArray[$clave]['total']       += ($det->cantidad_salida * $precio);
+                $sumaTotalCantidad                += $det->cantidad_salida;
+                $totalReingresado                 += $reing;
+                $valorReingresado                 += ($reing * $precio);
+            }
+
+            usort($dataArray, function ($a, $b) {
+                $cmp = strcmp($a['objespec'], $b['objespec']);
+                return $cmp !== 0 ? $cmp : strcmp($a['nombre'], $b['nombre']);
+            });
+
+            $granTotal = array_sum(array_column($dataArray, 'total'));
+            $granTotalFmt = number_format($granTotal, 4);
+            $sumaTotalCantidadFmt = number_format($sumaTotalCantidad, 2, '.', ',');
+
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER']);
+            $mpdf->SetTitle('Reporte de Materiales Entregados');
+            $mpdf->showImageErrors = false;
+
+            $tabla = $encabezado;
+
+            $tabla .= "
+<table width='100%' id='tablaFor'>
+<tbody>
+    <tr>
+        <td style='font-weight:bold; width:11%; font-size:13px;'>Obj. Espec.</td>
+        <td style='font-weight:bold; width:31%; font-size:13px;'>Material</td>
+        <td style='font-weight:bold; width:11%; font-size:13px;'>Medida</td>
+        <td style='font-weight:bold; width:11%; font-size:13px;'>Cantidad</td>
+        <td style='font-weight:bold; width:13%; font-size:13px;'>Precio Unit.</td>
+        <td style='font-weight:bold; width:13%; font-size:13px;'>Total ($)</td>
+    </tr>";
+
+            $codigoActual    = null;
+            $subtotalCodigo  = 0;
+            $subtotalCantCod = 0;
+
+            $imprimirSubtotal = function ($codigo, $cantidad, $monto) {
+                $cantFmt  = number_format($cantidad, 2, '.', ',');
+                $montoFmt = number_format($monto, 4);
+                return "
+    <tr>
+        <td colspan='3' style='font-weight:bold; font-size:12px; text-align:right;
+                                background:#f2f4f8; padding:4px;'>
+            SUBTOTAL [" . e($codigo) . "]
+        </td>
+        <td style='font-weight:bold; font-size:12px; background:#f2f4f8; padding:4px;'>
+            $cantFmt
+        </td>
+        <td style='background:#f2f4f8;'></td>
+        <td style='font-weight:bold; font-size:12px; background:#f2f4f8; padding:4px;'>
+            $ $montoFmt
+        </td>
+    </tr>";
+            };
+
+            foreach ($dataArray as $info) {
+
+                if ($codigoActual !== null && $info['objespec'] !== $codigoActual) {
+                    $tabla .= $imprimirSubtotal($codigoActual, $subtotalCantCod, $subtotalCodigo);
+                    $subtotalCodigo  = 0;
+                    $subtotalCantCod = 0;
+                }
+                $codigoActual = $info['objespec'];
+
+                $subtotalCodigo  += $info['total'];
+                $subtotalCantCod += $info['cantidad'];
+
+                $precioFmt = number_format($info['precio'], 4);
+                $totalFmt  = number_format($info['total'], 4);
+
+                $tabla .= "
+    <tr>
+        <td style='font-size:12px;'>{$info['objespec']}</td>
+        <td style='text-align:left; font-size:12px;'>{$info['nombre']}</td>
+        <td style='font-size:12px;'>{$info['medida']}</td>
+        <td style='font-size:12px;'>{$info['cantidad']}</td>
+        <td style='font-size:12px;'>$ $precioFmt</td>
+        <td style='font-size:12px;'>$ $totalFmt</td>
+    </tr>";
+
+                // Línea de reingreso debajo de la fila
+                if ($info['reingresado'] > 0) {
+                    $valorReing = number_format($info['reingresado'] * $info['precio'], 4);
+                    $tabla .= "
+    <tr>
+        <td colspan='3' style='{$estiloReingreso} text-align:right;'>
+            Reingreso de este material:
+        </td>
+        <td style='{$estiloReingreso}'>- {$info['reingresado']}</td>
+        <td style='{$estiloReingreso}'></td>
+        <td style='{$estiloReingreso}'>- $ {$valorReing}</td>
+    </tr>";
+                }
+            }
+
+            if ($codigoActual !== null) {
+                $tabla .= $imprimirSubtotal($codigoActual, $subtotalCantCod, $subtotalCodigo);
+            }
+
+            $tabla .= "
+    <tr>
+        <td colspan='3' style='font-weight:bold; font-size:13px; text-align:right;
+                                border-top:1.5px solid #000; padding-top:4px;'>
+            TOTAL CANTIDAD:
+        </td>
+        <td style='font-weight:bold; font-size:13px; border-top:1.5px solid #000; padding-top:4px;'>
+            $sumaTotalCantidadFmt
+        </td>
+        <td style='font-weight:bold; font-size:13px; text-align:right;
+                    border-top:1.5px solid #000; padding-top:4px;'>
+            TOTAL GENERAL:
+        </td>
+        <td style='font-weight:bold; font-size:13px; border-top:1.5px solid #000; padding-top:4px;'>
+            $ $granTotalFmt
+        </td>
+    </tr>
+</tbody>
+</table>";
+
+            // Resumen solo si hubo reingresos
+            if ($totalReingresado > 0) {
+                $netoCant  = $sumaTotalCantidad - $totalReingresado;
+                $netoValor = $granTotal - $valorReingresado;
+
+                $tabla .= "
+<br>
+<table width='60%' style='font-family:Arial, sans-serif; border-collapse:collapse; margin-left:auto;'>
+<tbody>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold;'></td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold; text-align:right;'>Cantidad</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold; text-align:right;'>Valor ($)</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px;'>Total que salió</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>" . number_format($sumaTotalCantidad, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>$ " . number_format($granTotal, 4) . "</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px;'>Total reingresado</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>- " . number_format($totalReingresado, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>- $ " . number_format($valorReingresado, 4) . "</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; font-weight:bold; background:#f9fafb;'>Neto entregado</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right; font-weight:bold; background:#f9fafb;'>" . number_format($netoCant, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right; font-weight:bold; background:#f9fafb;'>$ " . number_format($netoValor, 4) . "</td>
+    </tr>
+</tbody>
+</table>";
+            }
+
+            // ─── TIPO 2: SEPARADOS ────────────────────────────────────────
+        } else {
+
+            $query = Salidas::with([
+                'detalle.entradaDetalle.material.unidadMedida',
+                'proyectoTransferencia',
+                'detalle.entradaDetalle.material.objetoEspecifico',
+            ])->where('id_tipoproyecto', $idproy);
+
+            if (!$sinFecha) {
+                $query->whereBetween('fecha', [$start, $end]);
+            }
+
+            $arraySalidas = $query->orderBy('fecha', 'ASC')->get();
+
+            // Reingresos de todas las líneas (con fecha y justificación), en una sola consulta
+            $idsDetalle = $arraySalidas->flatMap(fn($s) => $s->detalle)->pluck('id');
+
+            $reingresosDet = DB::table('salidas_detalle_reingreso')
+                ->whereIn('id_salida_detalle', $idsDetalle)
+                ->orderBy('fecha')
+                ->orderBy('id')
+                ->get()
+                ->groupBy('id_salida_detalle');
+
+            // Reservas despachadas vinculadas a estas salidas (1 query en total)
+            $idsSalidas = $arraySalidas->pluck('id')->toArray();
+
+            $reservasPorSalida = [];
+            if (!empty($idsSalidas)) {
+                $reservas = \DB::table('reservas')
+                    ->whereIn('id_salida', $idsSalidas)
+                    ->where('despachado', true)
+                    ->get();
+
+                foreach ($reservas as $r) {
+                    if (!isset($reservasPorSalida[$r->id_salida])) {
+                        $reservasPorSalida[$r->id_salida] = $r;
+                    }
+                }
+            }
+
+            $granTotal         = 0;
+            $sumaTotalCantidad = 0;
+            $totalReingresado  = 0;
+            $valorReingresado  = 0;
+
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER']);
+            $mpdf->SetTitle('Reporte de Materiales Entregados');
+            $mpdf->showImageErrors = false;
+
+            $tabla = $encabezado;
+
+            foreach ($arraySalidas as $salida) {
+
+                $fechaFmt        = date("d-m-Y", strtotime($salida->fecha));
+                $descripcion     = $salida->descripcion ?? '';
+                $esTransferencia = (int)$salida->es_transferencia === 1;
+
+                $reservaInfo  = null;
+                $esPorReserva = isset($reservasPorSalida[$salida->id]);
+
+                if ($esPorReserva) {
+                    $r           = $reservasPorSalida[$salida->id];
+                    $tipoDestino = $r->tipo_destino ?? null;
+                    $idDestino   = $r->id_tipoproyecto_destino ?? null;
+
+                    if ($tipoDestino === 'proyecto' && $idDestino) {
+                        $proyDestino = TipoProyecto::find($idDestino);
+                        $nombreDest  = $proyDestino ? $proyDestino->nombre : 'Proyecto #' . $idDestino;
+                        $reservaInfo = "RESERVA DESPACHADA &#8594; $nombreDest";
+                    } elseif ($tipoDestino === 'general') {
+                        $reservaInfo = "RESERVA DESPACHADA (Salida general)";
+                    } else {
+                        $reservaInfo = "RESERVA DESPACHADA";
+                    }
+                }
+
+                if ($esPorReserva) {
+                    $tabla .= "
+    <table width='100%' style='margin-bottom:3px;'>
+        <tbody>
+            <tr>
+                <td style='
+                    background-color:#e9e9e9;
+                    border:1px solid #aaaaaa;
+                    color:#444444;
+                    font-weight:bold;
+                    font-size:12px;
+                    padding:4px 8px;
+                    text-align:center;
+                '>
+                    $reservaInfo
+                </td>
+            </tr>
+        </tbody>
+    </table>";
+                } elseif ($esTransferencia) {
+                    if ($salida->id_tipoproyecto_transferencia) {
+                        $nombreDestino = $salida->proyectoTransferencia
+                            ? $salida->proyectoTransferencia->nombre
+                            : 'Proyecto #' . $salida->id_tipoproyecto_transferencia;
+                        $textoLabel = "TRANSFERENCIA &#8594; $nombreDestino";
+                    } else {
+                        $textoLabel = "SALIDA GENERAL (Sin proyecto destino)";
+                    }
+
+                    $tabla .= "
+    <table width='100%' style='margin-bottom:3px;'>
+        <tbody>
+            <tr>
+                <td style='
+                    background-color:#e9e9e9;
+                    border:1px solid #aaaaaa;
+                    color:#444444;
+                    font-weight:bold;
+                    font-size:12px;
+                    padding:4px 8px;
+                    text-align:center;
+                '>
+                    $textoLabel
+                </td>
+            </tr>
+        </tbody>
+    </table>";
+                }
+
+                $tabla .= "
+<table width='100%' id='tablaFor'>
+<tbody>
+    <tr>
+        <td style='font-weight:bold; width:15%; font-size:13px;'>Fecha</td>
+        <td style='font-weight:bold; width:85%; font-size:13px;'>Descripción</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px;'>$fechaFmt</td>
+        <td style='font-size:12px;'>$descripcion</td>
+    </tr>
+</tbody>
+</table>";
+
+                $tabla .= "
+<table width='100%' id='tablaFor'>
+<tbody>
+    <tr>
+        <td style='font-weight:bold; width:12%; font-size:13px;'>Código</td>
+        <td style='font-weight:bold; width:12%; font-size:13px;'>Medida</td>
+        <td style='font-weight:bold; width:30%; font-size:13px;'>Material</td>
+        <td style='font-weight:bold; width:11%; font-size:13px;'>Cantidad</td>
+        <td style='font-weight:bold; width:15%; font-size:13px;'>Precio Unit.</td>
+        <td style='font-weight:bold; width:15%; font-size:13px;'>Total ($)</td>
+    </tr>";
+
+                $subtotal = 0;
+                $subtotalCantidad = 0;
+
+                foreach ($salida->detalle as $det) {
+
+                    $entDet = $det->entradaDetalle;
+                    if (!$entDet || !$entDet->material) continue;
+
+                    $codigo    = $entDet->material->objetoEspecifico->codigo ?? '';
+                    $medida    = $entDet->material->unidadMedida->nombre ?? '';
+                    $nombreMat = $entDet->material->nombre ?? '';
+                    $cantidad  = $det->cantidad_salida;   // lo que SALIÓ
+                    $precio    = $entDet->precio ?? 0;
+                    $total     = $cantidad * $precio;
+
+                    $granTotal         += $total;
+                    $subtotal          += $total;
+                    $sumaTotalCantidad += $cantidad;
+                    $subtotalCantidad  += $cantidad;
+
+                    $precioFmt = number_format($precio, 4);
+                    $totalFmt  = number_format($total, 4);
+
+                    $tabla .= "
+    <tr>
+        <td style='font-size:12px;'>$codigo</td>
+        <td style='font-size:12px;'>$medida</td>
+        <td style='font-size:12px;'>$nombreMat</td>
+        <td style='font-size:12px;'>$cantidad</td>
+        <td style='font-size:12px;'>$ $precioFmt</td>
+        <td style='font-size:12px;'>$ $totalFmt</td>
+    </tr>";
+
+                    // Una línea gris por cada reingreso de esta fila
+                    foreach ($reingresosDet->get($det->id, collect()) as $rei) {
+                        $valorRei          = $rei->cantidad * $precio;
+                        $totalReingresado += $rei->cantidad;
+                        $valorReingresado += $valorRei;
+
+                        $fechaRei = date('d-m-Y', strtotime($rei->fecha));
+
+                        $tabla .= "
+    <tr>
+        <td colspan='3' style='{$estiloReingreso}'>
+            Reingreso el {$fechaRei}: " . e($rei->justificacion) . "
+        </td>
+        <td style='{$estiloReingreso}'>- {$rei->cantidad}</td>
+        <td style='{$estiloReingreso}'></td>
+        <td style='{$estiloReingreso}'>- $ " . number_format($valorRei, 4) . "</td>
+    </tr>";
+                    }
+                }
+
+                $subtotalFmt = number_format($subtotal, 4);
+                $subtotalCantidadFmt = number_format($subtotalCantidad, 2, '.', ',');
+
+                $tabla .= "
+    <tr>
+        <td colspan='2' style='border-top:1px solid #000;'></td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                   border-top:1px solid #000; padding-top:3px;'>
+            Subtotal cantidad:
+        </td>
+        <td style='font-weight:bold; font-size:12px;
+                   border-top:1px solid #000; padding-top:3px;'>
+            $subtotalCantidadFmt
+        </td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                   border-top:1px solid #000; padding-top:3px;'>
+            Subtotal:
+        </td>
+        <td style='font-weight:bold; font-size:12px;
+                   border-top:1px solid #000; padding-top:3px;'>
+            $ $subtotalFmt
+        </td>
+    </tr>
+</tbody>
+</table><br>";
+            }
+
+            $granTotalFmt = number_format($granTotal, 4);
+            $sumaTotalCantidadFmt = number_format($sumaTotalCantidad, 2, '.', ',');
+
+            $tabla .= "
+<table width='100%' style='margin-top:10px;'>
+<tbody>
+    <tr>
+        <td style='font-weight:bold; font-size:14px; text-align:right;
+                    border-top:2px solid #000; padding-top:6px;'>
+            TOTAL CANTIDAD:&nbsp;&nbsp;
+        </td>
+        <td style='font-weight:bold; font-size:14px; width:15%;
+                    border-top:2px solid #000; padding-top:6px;'>
+            $sumaTotalCantidadFmt
+        </td>
+        <td style='font-weight:bold; font-size:14px; text-align:right;
+                    border-top:2px solid #000; padding-top:6px;'>
+            TOTAL GENERAL:&nbsp;&nbsp;
+        </td>
+        <td style='font-weight:bold; font-size:14px; width:18%;
+                    border-top:2px solid #000; padding-top:6px;'>
+            $ $granTotalFmt
+        </td>
+    </tr>
+</tbody>
+</table>";
+
+            // Resumen solo si hubo reingresos
+            if ($totalReingresado > 0) {
+                $netoCant  = $sumaTotalCantidad - $totalReingresado;
+                $netoValor = $granTotal - $valorReingresado;
+
+                $tabla .= "
+<br>
+<table width='60%' style='font-family:Arial, sans-serif; border-collapse:collapse; margin-left:auto;'>
+<tbody>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold;'></td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold; text-align:right;'>Cantidad</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; background:#f2f4f8; font-weight:bold; text-align:right;'>Valor ($)</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px;'>Total que salió</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>" . number_format($sumaTotalCantidad, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>$ " . number_format($granTotal, 4) . "</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px;'>Total reingresado</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>- " . number_format($totalReingresado, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right;'>- $ " . number_format($valorReingresado, 4) . "</td>
+    </tr>
+    <tr>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; font-weight:bold; background:#f9fafb;'>Neto entregado</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right; font-weight:bold; background:#f9fafb;'>" . number_format($netoCant, 2, '.', ',') . "</td>
+        <td style='font-size:12px; border:0.8px solid #000; padding:4px 8px; text-align:right; font-weight:bold; background:#f9fafb;'>$ " . number_format($netoValor, 4) . "</td>
+    </tr>
+</tbody>
+</table>";
+            }
+        }
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function vistaQueTengoPorProyecto()
+    {
+        $proyectos = TipoProyecto::where('transferido', 0)->orderBy('nombre', 'ASC')->get();
+        $transferido = TipoProyecto::where('transferido', 1)->orderBy('nombre', 'ASC')->get();
+        $arrayCatalogoMateriales = Materiales::with('unidadMedida')
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        return view('backend.admin.repuestos.reporte.vistaquetengoporproyecto', compact('proyectos',
+            'transferido',
+            'arrayCatalogoMateriales'));
+    }
+
+    public function reporteQueTengoPorProyecto($idproy)
+    {
+        $infoProyecto = TipoProyecto::find($idproy);
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $detalles = EntradasDetalle::with('material.unidadMedida', 'material.objetoEspecifico')
+            ->whereHas('entrada', fn($q) => $q->where('id_tipoproyecto', $idproy))
+            ->get();
+
+        // ── Agrupar por código objeto específico ──────────────────────────
+        $porCodigo = [];
+
+        foreach ($detalles as $det) {
+            if (!$det->material) continue;
+
+            $codigo     = $det->material->objetoEspecifico->codigo ?? 'SIN-CODIGO';
+            $idMaterial = $det->id_material;
+            $nombre     = $det->material->nombre ?? '';
+            $medida     = $det->material->unidadMedida->nombre ?? '';
+            $precio     = (float) $det->precio;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                    'subtotal'   => 0,
+                ];
+            }
+
+            $clave = $idMaterial . '|' . number_format($precio, 4, '.', '');
+
+            if (!isset($porCodigo[$codigo]['materiales'][$clave])) {
+                $porCodigo[$codigo]['materiales'][$clave] = [
+                    'nombre'   => $nombre,
+                    'medida'   => $medida,
+                    'entradas' => 0,
+                    'salidas'  => 0,
+                    'precio'   => $precio,
+                ];
+            }
+
+            $porCodigo[$codigo]['materiales'][$clave]['entradas'] += $det->cantidad_inicial;
+
+            // Salidas netas (salidas - reingresos)
+            $porCodigo[$codigo]['materiales'][$clave]['salidas'] +=
+                $this->salidasNetasEntradaDetalle($det->id);
+        }
+
+        $granTotal = 0;
+
+        foreach ($porCodigo as $codigo => &$grupo) {
+            $grupo['subtotal'] = 0;
+
+            foreach ($grupo['materiales'] as $clave => &$mat) {
+                $mat['stock']      = $mat['entradas'] - $mat['salidas'];
+                $mat['subtotal']   = $mat['stock'] * $mat['precio'];
+                $grupo['subtotal'] += $mat['subtotal'];
+            }
+            unset($mat);
+
+            $grupo['materiales'] = array_filter(
+                $grupo['materiales'],
+                fn($m) => $m['stock'] > 0
+            );
+
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+
+            $granTotal += $grupo['subtotal'];
+        }
+        unset($grupo);
+
+        $porCodigo = array_filter($porCodigo, fn($g) => count($g['materiales']) > 0);
+
+        ksort($porCodigo);
+
+        // ── Inicializar mPDF ──────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('Inventario Actual');
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado ────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE INVENTARIO DE PROYECTO
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>";
+
+        // ── Info proyecto ─────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Proyecto:</span> {$infoProyecto->nombre}<br>
+        <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+    </td>
+</tr>
+</table>";
+
+        // ── Estilos inline reutilizables ──────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+        padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // ── Tabla de materiales agrupados por código ──────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:10%;'>Obj.<br>Espec.</th>
+        <th style='{$thStyle} width:42%;'>Material</th>
+        <th style='{$thStyle} width:12%;'>Medida</th>
+        <th style='{$thStyle} width:10%;'>Stock</th>
+        <th style='{$thStyle} width:13%;'>Precio Unit.</th>
+        <th style='{$thStyle} width:13%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+        foreach ($porCodigo as $grupo) {
+            foreach ($grupo['materiales'] as $mat) {
+                $precioFmt = '$ ' . number_format($mat['precio'], 4);
+                $totalFmt  = '$ ' . number_format($mat['subtotal'], 4);
+
+                $tabla .= "
+    <tr>
+        <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+        <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>{$mat['stock']}</td>
+        <td style='{$tdR}'>{$precioFmt}</td>
+        <td style='{$tdR}'>{$totalFmt}</td>
+    </tr>";
+            }
+
+            $subtotalFmt = '$ ' . number_format($grupo['subtotal'], 4);
+            $tabla .= "
+    <tr>
+        <td colspan='5' style='font-weight:bold; font-size:11px; text-align:center;
+                                border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+            SUBTOTAL [" . e($grupo['codigo']) . "]
+        </td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+            {$subtotalFmt}
+        </td>
+    </tr>";
+        }
+
+        $granTotalFmt = '$ ' . number_format($granTotal, 4);
+        $tabla .= "
+    <tr>
+        <td colspan='5' style='font-weight:bold; font-size:12px; text-align:center;
+                                border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            TOTAL GENERAL
+        </td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            {$granTotalFmt}
+        </td>
+    </tr>
+</tbody>
+</table>";
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function reporteTotalizadoTodosProyectos()
+    {
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosActivos = TipoProyecto::where('transferido', 0)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $porCodigo = [];
+
+        foreach ($proyectosActivos as $proyecto) {
+            $detalles = EntradasDetalle::with('material.unidadMedida', 'material.objetoEspecifico')
+                ->whereHas('entrada', fn($q) => $q->where('id_tipoproyecto', $proyecto->id))
+                ->get();
+
+            foreach ($detalles as $det) {
+                if (!$det->material) continue;
+
+                $codigo     = $det->material->objetoEspecifico->codigo ?? 'SIN-CODIGO';
+                $idMaterial = $det->id_material;
+                $nombre     = $det->material->nombre ?? '';
+                $medida     = $det->material->unidadMedida->nombre ?? '';
+
+                if (!isset($porCodigo[$codigo])) {
+                    $porCodigo[$codigo] = [
+                        'codigo'     => $codigo,
+                        'materiales' => [],
+                    ];
+                }
+
+                // Clave solo por id_material — agrupa sin importar precio ni proyecto
+                if (!isset($porCodigo[$codigo]['materiales'][$idMaterial])) {
+                    $porCodigo[$codigo]['materiales'][$idMaterial] = [
+                        'nombre'   => $nombre,
+                        'medida'   => $medida,
+                        'entradas' => 0,
+                        'salidas'  => 0,
+                    ];
+                }
+
+                $porCodigo[$codigo]['materiales'][$idMaterial]['entradas'] += $det->cantidad_inicial;
+
+                // Salidas netas (salidas - reingresos)
+                $porCodigo[$codigo]['materiales'][$idMaterial]['salidas'] +=
+                    $this->salidasNetasEntradaDetalle($det->id);
+            }
+        }
+
+        // Calcular stock final
+        foreach ($porCodigo as $codigo => &$grupo) {
+            foreach ($grupo['materiales'] as $id => &$mat) {
+                $mat['stock'] = $mat['entradas'] - $mat['salidas'];
+            }
+            unset($mat);
+
+            $grupo['materiales'] = array_filter(
+                $grupo['materiales'],
+                fn($m) => $m['stock'] > 0
+            );
+
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+        }
+        unset($grupo);
+
+        $porCodigo = array_filter($porCodigo, fn($g) => count($g['materiales']) > 0);
+        ksort($porCodigo);
+
+        // ── mPDF ─────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('Inventario Totalizado - Todos los Proyectos');
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado ────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE INVENTARIO TOTALIZADO<br>
+        <span style='font-size:11px; font-weight:normal;'>Todos los proyectos en ejecución</span>
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>";
+
+        // ── Info general ──────────────────────────────────────────────────────
+        $totalProyectos = $proyectosActivos->count();
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Reporte:</span> Inventario consolidado de todos los proyectos en ejecución<br>
+        <span style='font-weight:bold;'>Total de proyectos incluidos:</span> {$totalProyectos}<br>
+        <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+    </td>
+</tr>
+</table>";
+
+        // ── Estilos inline ────────────────────────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+    padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+
+        // ── Tabla ─────────────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:15%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:60%;'>Material</th>
+        <th style='{$thStyle} width:15%;'>Medida</th>
+        <th style='{$thStyle} width:10%;'>Stock</th>
+    </tr>
+</thead>
+<tbody>";
+
+        foreach ($porCodigo as $grupo) {
+            $tabla .= "
+    <tr>
+        <td colspan='4' style='font-weight:bold; font-size:11px;
+                                border:0.8px solid #000; padding:5px 8px;
+                                background:#e8eef8;'>
+            Objeto Específico: " . e($grupo['codigo']) . "
+        </td>
+    </tr>";
+
+            foreach ($grupo['materiales'] as $mat) {
+                $tabla .= "
+    <tr>
+        <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+        <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>{$mat['stock']}</td>
+    </tr>";
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>";
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function reporteTotalizadoTodosProyectosPrecio(Request $request)
+    {
+        $conConteo    = $request->input('conteo', 0) == 1;
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosActivos = TipoProyecto::where('transferido', 0)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $idProyectos = $proyectosActivos->pluck('id')->toArray();
+
+        // ── Consulta principal (salidas netas de reingresos) ──────────────────────
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->whereIn('e.id_tipoproyecto', $idProyectos)
+            ->selectRaw('
+        m.id as id_material,
+        m.nombre,
+        COALESCE(um.nombre, "—") as medida,
+        COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+        ed.precio as precio_unitario,
+        (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as disponible
+    ')
+            ->havingRaw('disponible > 0')
+            ->orderBy('obj.codigo')
+            ->orderBy('m.nombre')
+            ->orderBy('ed.precio')
+            ->get();
+
+        // ── Agrupar por código → material → lotes ────────────────────────────────
+        $porCodigo = [];
+
+        foreach ($filas as $fila) {
+            $codigo     = $fila->codigo;
+            $idMaterial = $fila->id_material;
+            $precio     = $fila->precio_unitario;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = ['codigo' => $codigo, 'materiales' => []];
+            }
+
+            if (!isset($porCodigo[$codigo]['materiales'][$idMaterial])) {
+                $porCodigo[$codigo]['materiales'][$idMaterial] = [
+                    'nombre' => $fila->nombre,
+                    'medida' => $fila->medida,
+                    'lotes'  => [],
+                ];
+            }
+
+            if (isset($porCodigo[$codigo]['materiales'][$idMaterial]['lotes'][$precio])) {
+                $porCodigo[$codigo]['materiales'][$idMaterial]['lotes'][$precio] += $fila->disponible;
+            } else {
+                $porCodigo[$codigo]['materiales'][$idMaterial]['lotes'][$precio]  = $fila->disponible;
+            }
+        }
+
+        // ── Ordenar ───────────────────────────────────────────────────────────────
+        foreach ($porCodigo as &$grupo) {
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+            foreach ($grupo['materiales'] as &$mat) {
+                ksort($mat['lotes']);
+            }
+            unset($mat);
+        }
+        unset($grupo);
+        ksort($porCodigo);
+
+        // ── Resumen valorizado ────────────────────────────────────────────────────
+        $resumenPorCodigo = [];
+        $granTotal        = 0;
+
+        foreach ($porCodigo as $codigo => $grupo) {
+            $subtotal = 0;
+            foreach ($grupo['materiales'] as $mat) {
+                foreach ($mat['lotes'] as $precio => $stock) {
+                    $subtotal += ($precio * $stock);
+                }
+            }
+            $resumenPorCodigo[$codigo] = $subtotal;
+            $granTotal += $subtotal;
+        }
+
+        // ── mPDF — HORIZONTAL ────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'L',
+        ]);
+        $mpdf->SetTitle('Inventario Totalizado Precio Unitario - Proyectos en Ejecución');
+        $mpdf->showImageErrors = false;
+
+        $totalProyectos = $proyectosActivos->count();
+
+        // ── Estilos ───────────────────────────────────────────────────────────────
+        $thStyle     = "font-weight:bold; font-size:10px; border:0.8px solid #000;
+                padding:8px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle     = "font-size:10px; border:0.8px solid #000; padding:7px 4px;";
+        $tdC         = $tdStyle . " text-align:center;";
+        $tdR         = $tdStyle . " text-align:right;";
+        $tdLote      = $tdStyle . " text-align:center; background:#f7f9fd;";
+        $tdLoteR     = $tdStyle . " text-align:right;  background:#f7f9fd;";
+
+        $thConteo    = "font-weight:bold; font-size:10px; border:0.8px solid #000;
+                padding:8px 4px; background:#d9e1f2; text-align:center;";
+        $tdConteo     = $tdStyle . " text-align:center; background:#ffffff;";
+        $tdConteoLote = $tdStyle . " text-align:center; background:#f7f9fd;";
+        $tdDif        = $tdStyle . " text-align:center; background:#ffffff;";
+        $tdDifLote    = $tdStyle . " text-align:center; background:#f7f9fd;";
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:20%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:60%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE INVENTARIO TOTALIZADO — DESGLOSE POR PRECIO<br>
+
+    </td>
+    <td style='width:20%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>";
+
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Reporte:</span>
+            Inventario actual de todos los proyectos en ejecución<br>
+        <span style='font-weight:bold;'>Total de proyectos incluidos:</span>
+            {$totalProyectos}<br>
+        <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+    </td>
+</tr>
+</table>";
+
+        // ── Anchos de columna según modo ──────────────────────────────────────────
+        if ($conConteo) {
+            $wObj    = '9%';  $wMat = '30%'; $wMed = '9%';
+            $wPrecio = '10%'; $wStock = '9%'; $wTotal = '10%';
+            $wConteo = '10%'; $wDif = '10%';
+            $colspan = 8;
+        } else {
+            $wObj    = '12%'; $wMat = '38%'; $wMed = '11%';
+            $wPrecio = '13%'; $wStock = '10%'; $wTotal = '10%';
+            $colspan = 6;
+        }
+
+        // ── Tabla detalle ─────────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:{$wObj};'>Obj. Espec.</th>
+        <th style='{$thStyle} width:{$wMat};'>Material</th>
+        <th style='{$thStyle} width:{$wMed};'>Medida</th>
+        <th style='{$thStyle} width:{$wPrecio};'>Precio Unit.</th>
+        <th style='{$thStyle} width:{$wStock};'>Stock Sistema</th>
+        <th style='{$thStyle} width:{$wTotal};'>Total</th>";
+
+        if ($conConteo) {
+            $tabla .= "
+        <th style='{$thConteo} width:{$wConteo};'>Conteo Físico</th>
+        <th style='{$thConteo} width:{$wDif};'>Diferencia</th>";
+        }
+
+        $tabla .= "
+    </tr>
+</thead>
+<tbody>";
+
+        if (empty($porCodigo)) {
+            $tabla .= "
+    <tr>
+        <td colspan='{$colspan}' style='text-align:center; font-size:12px;
+                                        border:0.8px solid #000; padding:12px; color:#888;'>
+            No se encontraron materiales disponibles en proyectos en ejecución.
+        </td>
+    </tr>";
+        } else {
+            foreach ($porCodigo as $grupo) {
+
+                $tabla .= "
+    <tr>
+        <td colspan='{$colspan}' style='font-weight:bold; font-size:10px;
+                                        border:0.8px solid #000; padding:5px 8px;
+                                        background:#e8eef8;'>
+            Objeto Específico: " . e($grupo['codigo']) . "
+        </td>
+    </tr>";
+
+                foreach ($grupo['materiales'] as $mat) {
+
+                    $lotes       = $mat['lotes'];
+                    $totalLotes  = count($lotes);
+                    $esElPrimero = true;
+
+                    foreach ($lotes as $precio => $stock) {
+
+                        $totalLote   = $precio * $stock;
+                        $esLoteExtra = !$esElPrimero;
+
+                        if (!$esLoteExtra) {
+                            $celdaNombre  = "<td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+                                     <td style='{$tdC}'>" . e($mat['medida']) . "</td>";
+                            $bgCodigo     = $tdC;
+                            $estiloConteo = $tdConteo;
+                            $estiloDif    = $tdDif;
+                        } else {
+                            $celdaNombre  = "<td style='{$tdLote}'></td>
+                                     <td style='{$tdLote}'></td>";
+                            $bgCodigo     = $tdLote;
+                            $estiloConteo = $tdConteoLote;
+                            $estiloDif    = $tdDifLote;
+                        }
+
+                        $tabla .= "
+    <tr>
+        <td style='{$bgCodigo}'>" . (!$esLoteExtra ? e($grupo['codigo']) : '') . "</td>
+        {$celdaNombre}
+        <td style='" . ($esLoteExtra ? $tdLoteR : $tdR) . "'>
+            $ " . number_format($precio, 2, '.', ',') . "
+        </td>
+        <td style='" . ($esLoteExtra ? $tdLote : $tdC) . " font-weight:bold;'>
+            " . number_format($stock, 0, '.', ',') . "
+        </td>
+        <td style='" . ($esLoteExtra ? $tdLoteR : $tdR) . " font-weight:bold;'>
+            $ " . number_format($totalLote, 2, '.', ',') . "
+        </td>";
+
+                        if ($conConteo) {
+                            $tabla .= "
+        <td style='{$estiloConteo}'>&nbsp;</td>
+        <td style='{$estiloDif}'>&nbsp;</td>";
+                        }
+
+                        $tabla .= "
+    </tr>";
+
+                        $esElPrimero = false;
+                    }
+
+                    // ── Subtotal del material (solo si tiene más de 1 lote) ───────
+                    if ($totalLotes > 1) {
+                        $stockTotal = array_sum($lotes);
+                        $valorTotal = array_sum(array_map(
+                            fn($p, $s) => $p * $s,
+                            array_keys($lotes),
+                            array_values($lotes)
+                        ));
+
+                        $tabla .= "
+    <tr>
+        <td colspan='4' style='{$tdStyle} text-align:right; font-style:italic;
+                                background:#eef2fb; font-size:10px;'>
+            Subtotal: " . e($mat['nombre']) . "
+        </td>
+        <td style='{$tdC} font-weight:bold; background:#eef2fb;'>
+            " . number_format($stockTotal, 0, '.', ',') . "
+        </td>
+        <td style='{$tdR} font-weight:bold; background:#eef2fb;'>
+            $ " . number_format($valorTotal, 2, '.', ',') . "
+        </td>";
+
+                        if ($conConteo) {
+                            $tabla .= "
+        <td style='{$tdConteo} background:#eef2fb;'>&nbsp;</td>
+        <td style='{$tdDif}    background:#eef2fb;'>&nbsp;</td>";
+                        }
+
+                        $tabla .= "
+    </tr>";
+                    }
+                }
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>";
+
+        // ── Tabla resumen valorizado ──────────────────────────────────────────────
+        if (!empty($resumenPorCodigo)) {
+            $tabla .= "
+<br>
+<table width='45%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-left:auto;'>
+<thead>
+    <tr>
+        <th colspan='2' style='{$thStyle} font-size:12px; background:#104e8c; color:#fff;'>
+            RESUMEN VALORIZADO POR OBJETO ESPECÍFICO
+        </th>
+    </tr>
+    <tr>
+        <th style='{$thStyle} width:70%;'>Objeto Específico</th>
+        <th style='{$thStyle} width:30%;'>Total Valorizado</th>
+    </tr>
+</thead>
+<tbody>";
+
+            foreach ($resumenPorCodigo as $codigo => $subtotal) {
+                $tabla .= "
+    <tr>
+        <td style='{$tdStyle}'>" . e($codigo) . "</td>
+        <td style='{$tdR} font-weight:bold;'>$ " . number_format($subtotal, 2, '.', ',') . "</td>
+    </tr>";
+            }
+
+            $tabla .= "
+    <tr>
+        <td style='{$tdStyle} text-align:right; font-weight:bold;
+                    background:#d9e1f2; font-size:12px;'>
+            GRAN TOTAL:
+        </td>
+        <td style='{$tdR} font-weight:bold; background:#d9e1f2; font-size:12px;'>
+            $ " . number_format($granTotal, 2, '.', ',') . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ── Render ────────────────────────────────────────────────────────────────
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function reporteConsolidadoMateriales(Request $request)
+    {
+        $ids = $request->input('ids', []);
+
+        if (empty($ids)) {
+            abort(400, 'Debe seleccionar al menos un material.');
+        }
+
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosActivos = TipoProyecto::where('transferido', 0)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $materiales = [];
+
+        foreach ($proyectosActivos as $proyecto) {
+            $detalles = \App\Models\EntradasDetalle::with('material.unidadMedida', 'material.objetoEspecifico')
+                ->whereHas('entrada', fn($q) => $q->where('id_tipoproyecto', $proyecto->id))
+                ->whereIn('id_material', $ids)
+                ->get();
+
+            foreach ($detalles as $det) {
+                if (!$det->material) continue;
+
+                $idMaterial = $det->id_material;
+                $nombre     = $det->material->nombre ?? '';
+                $medida     = $det->material->unidadMedida->nombre ?? '';
+                $codigo     = $det->material->objetoEspecifico->codigo ?? 'SIN-CODIGO';
+
+                if (!isset($materiales[$idMaterial])) {
+                    $materiales[$idMaterial] = [
+                        'nombre'   => $nombre,
+                        'medida'   => $medida,
+                        'codigo'   => $codigo,
+                        'entradas' => 0,
+                        'salidas'  => 0,
+                    ];
+                }
+
+                $materiales[$idMaterial]['entradas'] += $det->cantidad_inicial;
+
+                // Salidas netas (salidas - reingresos)
+                $materiales[$idMaterial]['salidas'] += $this->salidasNetasEntradaDetalle($det->id);
+            }
+        }
+
+        foreach ($materiales as $id => &$mat) {
+            $mat['stock'] = $mat['entradas'] - $mat['salidas'];
+        }
+        unset($mat);
+
+        // Incluir también materiales seleccionados que no tienen ninguna entrada
+        $idsMostrados = array_keys($materiales);
+        $sinMovimiento = \App\Models\Materiales::whereIn('id', $ids)
+            ->whereNotIn('id', $idsMostrados)
+            ->with('unidadMedida', 'objetoEspecifico')
+            ->get();
+
+        foreach ($sinMovimiento as $mat) {
+            $materiales[$mat->id] = [
+                'nombre'   => $mat->nombre ?? '',
+                'medida'   => $mat->unidadMedida->nombre ?? '',
+                'codigo'   => $mat->objetoEspecifico->codigo ?? 'SIN-CODIGO',
+                'entradas' => 0,
+                'salidas'  => 0,
+                'stock'    => 0,
+            ];
+        }
+
+        uasort($materiales, fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+
+        $totalSeleccionados = count($ids);
+        $totalConStock      = count(array_filter($materiales, fn($m) => $m['stock'] > 0));
+        $totalSinStock      = count(array_filter($materiales, fn($m) => $m['stock'] <= 0));
+
+        // ── mPDF ─────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('Consolidado por Materiales');
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado ────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE CONSOLIDADO DE MATERIALES<br>
+        <span style='font-size:11px; font-weight:normal;'>Todos los Proyectos en ejecución</span>
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>";
+
+        // ── Info general ──────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Materiales consultados:</span> {$totalSeleccionados} &nbsp;|&nbsp;
+        <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+    </td>
+</tr>
+</table>";
+
+        // ── Estilos inline ────────────────────────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+    padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+
+        // ── Tabla ─────────────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:15%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:60%;'>Material</th>
+        <th style='{$thStyle} width:15%;'>Medida</th>
+        <th style='{$thStyle} width:10%;'>Stock</th>
+    </tr>
+</thead>
+<tbody>";
+
+        if (empty($materiales)) {
+            $tabla .= "
+    <tr>
+        <td colspan='4' style='text-align:center; font-size:12px;
+                                border:0.8px solid #000; padding:12px; color:#888;'>
+            No se encontraron materiales seleccionados.
+        </td>
+    </tr>";
+        } else {
+            foreach ($materiales as $mat) {
+
+                if ($mat['stock'] <= 0) {
+                    $stockStyle = $tdC . " font-weight:bold; color:#c0392b; background:#fdf0ee;";
+                    $rowBg      = "background:#fdf0ee;";
+                } else {
+                    $stockStyle = $tdC . " font-weight:bold; color:#1a5c3a;";
+                    $rowBg      = "";
+                }
+
+                $tabla .= "
+    <tr>
+        <td style='{$tdC} {$rowBg}'>" . e($mat['codigo']) . "</td>
+        <td style='{$tdStyle} {$rowBg}'>" . e($mat['nombre']) . "</td>
+        <td style='{$tdC} {$rowBg}'>" . e($mat['medida']) . "</td>
+        <td style='{$stockStyle}'>{$mat['stock']}</td>
+    </tr>";
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>";
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+
+
+
+    public function reporteProyectoTerminado($idtrans)
+    {
+        $infoProyecto = TipoProyecto::find($idtrans);
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $transferencia = Transferencia::where('id_tipoproyecto', $idtrans)
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if (!$transferencia) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:red;'>
+    Este proyecto no tiene registro de cierre generado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        $fechaCierre = date("d-m-Y", strtotime($transferencia->fecha));
+
+        $detallesSnapshot = TransferenciaDetalle::where('id_transferencia', $transferencia->id)
+            ->get();
+
+        // ── Agrupar por código objeto específico ──────────────────────────
+        // Dentro de cada código, unir filas con mismo material y mismo precio.
+        $porCodigo = [];
+
+        foreach ($detallesSnapshot as $det) {
+            $entradaDet = EntradasDetalle::with('material.unidadMedida', 'material.objetoEspecifico')
+                ->find($det->id_entrada_detalle);
+
+            $codigo     = $entradaDet?->material?->objetoEspecifico?->codigo ?? 'SIN-CODIGO';
+            $nombre     = $entradaDet?->material?->nombre ?? $det->nombre_material ?? '—';
+            $medida     = $entradaDet?->material?->unidadMedida?->nombre ?? '—';
+            $idMaterial = $entradaDet?->material?->id ?? ('X' . md5($nombre));
+            $precio     = (float) $det->precio;
+
+            // Cantidad adquirida es fija del lote (no se acumula por material,
+            // viene del lote concreto de entrada).
+            $cantAdquirida = $entradaDet?->cantidad_inicial ?? 0;
+            $cantSobrante  = (float) $det->cantidad_sobrante;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                    'subtotal'   => 0,
+                ];
+            }
+
+            // Clave de unión: mismo material + mismo precio unitario.
+            $clave = $idMaterial . '|' . number_format($precio, 4, '.', '');
+
+            if (!isset($porCodigo[$codigo]['materiales'][$clave])) {
+                $porCodigo[$codigo]['materiales'][$clave] = [
+                    'nombre'          => $nombre,
+                    'medida'          => $medida,
+                    'cant_adquirida'  => 0,
+                    'cant_utilizada'  => 0,
+                    'cantidad_cierre' => 0,
+                    'precio'          => $precio,
+                ];
+            }
+
+            // Acumular cantidades cuando hay varios renglones del mismo lote/material.
+            $porCodigo[$codigo]['materiales'][$clave]['cant_adquirida']  += $cantAdquirida;
+            $porCodigo[$codigo]['materiales'][$clave]['cantidad_cierre'] += $cantSobrante;
+        }
+
+        // Calcular cant_utilizada y subtotales una vez consolidadas las filas.
+        $granTotal = 0;
+
+        foreach ($porCodigo as $codigo => &$grupo) {
+            $grupo['subtotal'] = 0;
+
+            foreach ($grupo['materiales'] as $clave => &$mat) {
+                $mat['cant_utilizada'] = $mat['cant_adquirida'] - $mat['cantidad_cierre'];
+                $subtotalFila          = $mat['cantidad_cierre'] * $mat['precio'];
+                $mat['subtotal']       = $subtotalFila;
+                $grupo['subtotal']    += $subtotalFila;
+            }
+            unset($mat);
+
+            // Filtrar materiales sin sobrante dentro del grupo.
+            $grupo['materiales'] = array_filter(
+                $grupo['materiales'],
+                fn($m) => $m['cantidad_cierre'] > 0
+            );
+
+            // Ordenar materiales del grupo alfabéticamente.
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+
+            $granTotal += $grupo['subtotal'];
+        }
+        unset($grupo);
+
+        // Eliminar grupos que quedaron sin materiales sobrantes.
+        $porCodigo = array_filter($porCodigo, fn($g) => count($g['materiales']) > 0);
+
+        // Ordenar grupos por código.
+        ksort($porCodigo);
+
+        // ── Inicializar mPDF ──────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+        $mpdf->SetTitle('Reporte GEAD-002-REPO');
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado ────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            REPORTE DE SALDOS DE MATERIALES SOBRANTES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>GEAD-002-REPO</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+<br>";
+
+        // ── Info proyecto ─────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+    <tr>
+        <td style='font-size:13px; padding:4px 0;'>
+            <span style='font-weight:bold;'>Proyecto de origen de los materiales:</span> {$infoProyecto->nombre}<br>
+            <span style='font-weight:bold;'>Fecha de cierre:</span> $fechaCierre<br>
+            <span style='font-weight:bold;'>Fecha de generación:</span> $fechaGenerado
+        </td>
+    </tr>
+</table>";
+
+        // ── Estilos inline reutilizables ──────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+            padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // ── Tabla de materiales agrupados por código ──────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:8%;'>Obj.<br>Espec.</th>
+            <th style='{$thStyle} width:28%;'>Material</th>
+            <th style='{$thStyle} width:8%;'>Medida</th>
+            <th style='{$thStyle} width:9%;'>Cant.<br>Adquirida</th>
+            <th style='{$thStyle} width:9%;'>Cant.<br>Utilizada</th>
+            <th style='{$thStyle} width:9%;'>Cant.<br>Sobrante</th>
+            <th style='{$thStyle} width:10%;'>Precio<br>Unit.</th>
+            <th style='{$thStyle} width:10%;'>Total ($)</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        foreach ($porCodigo as $grupo) {
+            foreach ($grupo['materiales'] as $mat) {
+                $totalLinea  = $mat['subtotal'];
+                $precioFmt   = '$ ' . number_format($mat['precio'], 4);
+                $totalFmt    = '$ ' . number_format($totalLinea, 4);
+
+                $tabla .= "
+        <tr>
+            <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+            <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+            <td style='{$tdC}'>{$mat['cant_adquirida']}</td>
+            <td style='{$tdC}'>{$mat['cant_utilizada']}</td>
+            <td style='{$tdC} font-weight:bold;'>{$mat['cantidad_cierre']}</td>
+            <td style='{$tdR}'>{$precioFmt}</td>
+            <td style='{$tdR}'>{$totalFmt}</td>
+        </tr>";
+            }
+
+            // ── Subtotal por código objeto específico ─────────────────────
+            $subtotalFmt = '$ ' . number_format($grupo['subtotal'], 4);
+            $tabla .= "
+        <tr>
+            <td colspan='7' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+                SUBTOTAL [" . e($grupo['codigo']) . "]
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+                {$subtotalFmt}
+            </td>
+        </tr>";
+        }
+
+        // ── Total general ─────────────────────────────────────────────────
+        $granTotalFmt = '$ ' . number_format($granTotal, 4);
+        $tabla .= "
+        <tr>
+            <td colspan='7' style='font-weight:bold; font-size:12px; text-align:right;
+                                    border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+                TOTAL GENERAL:
+            </td>
+            <td style='font-weight:bold; font-size:12px; text-align:right;
+                        border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+                {$granTotalFmt}
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('terminado');
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+    public function vistaQueHaEntradoProyecto()
+    {
+        $proyectos = TipoProyecto::orderBy('nombre', 'ASC')->get();
+
+        return view('backend.admin.repuestos.reporte.vistaquehaentradoproyecto', compact('proyectos'));
+    }
+
+
+    public function pdfQueHaEntradoProyectos($idproy, $desde, $hasta, $tipo)
+    {
+        $infoProyecto = TipoProyecto::find($idproy);
+
+        $sinFecha = ($desde === 'null' || $desde === '' || $hasta === 'null' || $hasta === '');
+
+        $logoalcaldia = 'images/logo.png';
+
+        if (!$sinFecha) {
+            $start = date('Y-m-d 00:00:00', strtotime($desde));
+            $end = date('Y-m-d 23:59:59', strtotime($hasta));
+            $fechaLabel = date("d-m-Y", strtotime($desde)) . "  -  " . date("d-m-Y", strtotime($hasta));
+        } else {
+            $fechaLabel = "Todas las fechas";
+        }
+
+        $fechaHoy = Carbon::now('America/El_Salvador')->format('d-m-Y');
+
+        $encabezado = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000; padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            REPORTE DE MATERIALES RECIBIDOS
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'></td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                    <td style='padding:4px 6px; text-align:center;'></td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:4px;'>
+    <tr>
+        <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5; vertical-align:top;'>
+            PROYECTO DE ORIGEN DE LOS MATERIALES
+        </td>
+        <td style='border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+            " . e($infoProyecto->nombre ?? '') . "
+        </td>
+    </tr>
+</table>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:8px;'>
+    <tr>
+        <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5;'>
+            PERIODO
+        </td>
+        <td style='width:43%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+            $fechaLabel
+        </td>
+        <td style='width:20%;'></td>
+        <td style='width:7%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5; text-align:center;'>
+            FECHA
+        </td>
+        <td style='width:8%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px; text-align:center;'>
+           $fechaHoy
+        </td>
+    </tr>
+</table>
+";
+
+        $totalCantidad = 0;
+
+        // Sin movimientos: que el reporte lo diga en vez de salir solo con ceros
+        $hayDatos = Entradas::where('id_tipoproyecto', $idproy)
+            ->when(!$sinFecha, fn ($q) => $q->whereBetween('fecha', [$start, $end]))
+            ->exists();
+        if (!$hayDatos) {
+            $encabezado .= "<p style='font-family:Arial; font-size:13px; color:#888; padding:20px; text-align:center;'>
+            No hay entradas para este proyecto en el rango seleccionado.</p>";
+        }
+
+        // ─── TIPO 1: JUNTOS ───────────────────────────────────────────
+        if ($tipo == 1) {
+
+            $query = Entradas::where('id_tipoproyecto', $idproy);
+            if (!$sinFecha) {
+                $query->whereBetween('fecha', [$start, $end]);
+            }
+            $idsEntradas = $query->orderBy('fecha', 'ASC')->pluck('id');
+
+            $detalles = EntradasDetalle::with([
+                'material.unidadMedida',
+                'material.objetoEspecifico',
+            ])
+                ->whereIn('id_entradas', $idsEntradas)
+                ->get();
+
+            $dataArray = [];
+            $granTotal = 0;
+
+            foreach ($detalles as $det) {
+                $idMat  = $det->id_material;
+                $precio = (float) $det->precio;
+                $totalCantidad += $det->cantidad_inicial;
+
+                $clave = $idMat . '|' . number_format($precio, 4, '.', '');
+
+                if (!isset($dataArray[$clave])) {
+                    $dataArray[$clave] = [
+                        'nombre'         => $det->material->nombre ?? '',
+                        'medida'         => $det->material->unidadMedida->nombre ?? '',
+                        'codigo'         => $det->material->codigo ?? '',
+                        'objespec'       => $det->material->objetoEspecifico->codigo ?? 'SIN-CODIGO',
+                        'cantidad'       => 0,
+                        'totalMaterial'  => 0,
+                        'precioUnitario' => $precio,
+                    ];
+                }
+
+                $dataArray[$clave]['cantidad']      += $det->cantidad_inicial;
+                $dataArray[$clave]['totalMaterial'] += ($precio * $det->cantidad_inicial);
+            }
+
+            usort($dataArray, function ($a, $b) {
+                $cmp = strcmp($a['objespec'], $b['objespec']);
+                return $cmp !== 0 ? $cmp : strcmp($a['nombre'], $b['nombre']);
+            });
+
+            foreach ($dataArray as $item) {
+                $granTotal += $item['totalMaterial'];
+            }
+
+            $granTotalFmt     = number_format($granTotal, 2);
+            $totalCantidadFmt = number_format($totalCantidad, 2);
+
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER']);
+            $mpdf->SetTitle('Reporte de Materiales Recibidos');
+            $mpdf->showImageErrors = false;
+
+            $tabla = $encabezado;
+
+            $tabla .= "
+<table width='100%' id='tablaFor'>
+    <tbody>
+        <tr>
+            <td style='font-weight:bold; width:11%; font-size:13px;'>Obj. Espec.</td>
+            <td style='font-weight:bold; width:31%; font-size:13px;'>Material</td>
+            <td style='font-weight:bold; width:11%; font-size:13px;'>Medida</td>
+            <td style='font-weight:bold; width:11%; font-size:13px;'>Cantidad</td>
+            <td style='font-weight:bold; width:13%; font-size:13px;'>Precio Unit.</td>
+            <td style='font-weight:bold; width:13%; font-size:13px;'>Total ($)</td>
+        </tr>";
+
+            $codigoActual    = null;
+            $subtotalCodigo  = 0;
+            $subtotalCantCod = 0;
+
+            $imprimirSubtotal = function ($codigo, $cantidad, $monto) {
+                $cantFmt  = number_format($cantidad, 2);
+                $montoFmt = number_format($monto, 4);
+                return "
+<tr>
+    <td colspan='3' style='font-weight:bold; font-size:12px; text-align:right;
+                            background:#f2f4f8; padding:4px;'>
+        SUBTOTAL [" . e($codigo) . "]
+    </td>
+    <td style='font-weight:bold; font-size:12px; background:#f2f4f8; padding:4px;'>
+        $cantFmt
+    </td>
+    <td style='background:#f2f4f8;'></td>
+    <td style='font-weight:bold; font-size:12px; background:#f2f4f8; padding:4px;'>
+        $ $montoFmt
+    </td>
+</tr>";
+            };
+
+            foreach ($dataArray as $info) {
+
+                if ($codigoActual !== null && $info['objespec'] !== $codigoActual) {
+                    $tabla .= $imprimirSubtotal($codigoActual, $subtotalCantCod, $subtotalCodigo);
+                    $subtotalCodigo  = 0;
+                    $subtotalCantCod = 0;
+                }
+                $codigoActual = $info['objespec'];
+
+                $subtotalCodigo  += $info['totalMaterial'];
+                $subtotalCantCod += $info['cantidad'];
+
+                $precioFmt = number_format($info['precioUnitario'], 4);
+                $totalFmt  = number_format($info['totalMaterial'], 4);
+
+                $tabla .= "
+<tr>
+    <td style='font-size:12px;'>{$info['objespec']}</td>
+    <td style='text-align:left; font-size:12px;'>{$info['nombre']}</td>
+    <td style='font-size:12px;'>{$info['medida']}</td>
+    <td style='font-size:12px;'>{$info['cantidad']}</td>
+    <td style='font-size:12px;'>$ $precioFmt</td>
+    <td style='font-size:12px;'>$ $totalFmt</td>
+</tr>";
+            }
+
+            if ($codigoActual !== null) {
+                $tabla .= $imprimirSubtotal($codigoActual, $subtotalCantCod, $subtotalCodigo);
+            }
+
+            $tabla .= "
+<tr>
+    <td colspan='3' style='font-weight:bold; font-size:13px; text-align:right;
+                            border-top:1.5px solid #000; padding-top:4px;'>
+        TOTAL CANTIDAD:
+    </td>
+    <td style='font-weight:bold; font-size:13px; border-top:1.5px solid #000; padding-top:4px;'>
+        $totalCantidadFmt
+    </td>
+    <td style='font-weight:bold; font-size:13px; text-align:right;
+                border-top:1.5px solid #000; padding-top:4px;'>
+        TOTAL GENERAL:
+    </td>
+    <td style='font-weight:bold; font-size:13px; border-top:1.5px solid #000; padding-top:4px;'>
+        $ $granTotalFmt
+    </td>
+</tr>
+</tbody>
+</table>";
+
+            // ─── TIPO 2: SEPARADOS ────────────────────────────────────────
+        } else {
+
+            // ── IDs de entradas que vienen de despacho de reserva ────────
+            $idsEntradasDeReserva = DB::table('transferencia')
+                ->where('id_tipoproyecto', $idproy)
+                ->where('origen_registro', 'reserva')
+                ->whereNotNull('id_entrada')
+                ->pluck('id_entrada')
+                ->toArray();
+
+            $query = Entradas::with([
+                'detalle.material.unidadMedida',
+                'detalle.material.objetoEspecifico',
+            ])
+                ->where('id_tipoproyecto', $idproy);
+
+            if (!$sinFecha) {
+                $query->whereBetween('fecha', [$start, $end]);
+            }
+
+            $arrayEntradas = $query->orderBy('fecha', 'ASC')->get();
+
+            $granTotal = 0;
+
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER']);
+            $mpdf->SetTitle('Reporte de Materiales Recibidos');
+            $mpdf->showImageErrors = false;
+
+            $tabla = $encabezado;
+
+            foreach ($arrayEntradas as $entrada) {
+
+                $fechaFmt    = date("d-m-Y", strtotime($entrada->fecha));
+                $descripcion = $entrada->descripcion ?? '';
+                $factura     = $entrada->factura ?? '';
+
+                $esReserva       = in_array($entrada->id, $idsEntradasDeReserva);
+                $esTransferencia = (int) $entrada->es_transferencia === 1 && !$esReserva;
+
+                // ── Banner según origen ───────────────────────────────────
+                if ($esReserva) {
+                    $tabla .= "
+<table width='100%' style='margin-bottom:3px;'>
+    <tbody>
+        <tr>
+            <td style='
+                background-color:#e9e9e9;
+                border:1px solid #aaaaaa;
+                color:#444444;
+                font-weight:bold;
+                font-size:12px;
+                padding:4px 8px;
+                text-align:center;
+            '>
+                ENTRADA POR DESPACHO DE RESERVA
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+                } elseif ($esTransferencia) {
+
+                    $proyectoOrigen = null;
+                    if ($entrada->id_tipoproyecto_transferencia) {
+                        $proyectoOrigen = TipoProyecto::find($entrada->id_tipoproyecto_transferencia);
+                    }
+                    $nombreOrigen = $proyectoOrigen
+                        ? $proyectoOrigen->nombre
+                        : 'Proyecto #' . $entrada->id_tipoproyecto_transferencia;
+
+                    $tabla .= "
+<table width='100%' style='margin-bottom:3px;'>
+    <tbody>
+        <tr>
+            <td style='
+                background-color:#e9e9e9;
+                border:1px solid #aaaaaa;
+                color:#444444;
+                font-weight:bold;
+                font-size:12px;
+                padding:4px 8px;
+                text-align:center;
+            '>
+                ENTRADA POR CIERRE DE PROYECTO: $nombreOrigen
+            </td>
+        </tr>
+    </tbody>
+</table>";
+                }
+
+                $tabla .= "
+<table width='100%' id='tablaFor'>
+    <tbody>
+        <tr>
+            <td style='font-weight:bold; width:15%; font-size:13px;'>Fecha</td>
+            <td style='font-weight:bold; width:20%; font-size:13px;'>Factura</td>
+            <td style='font-weight:bold; width:65%; font-size:13px;'>Descripción</td>
+        </tr>
+        <tr>
+            <td style='font-size:12px;'>$fechaFmt</td>
+            <td style='font-size:12px;'>$factura</td>
+            <td style='font-size:12px;'>$descripcion</td>
+        </tr>
+    </tbody>
+</table>";
+
+                $tabla .= "
+<table width='100%' id='tablaFor'>
+    <tbody>
+        <tr>
+            <td style='font-weight:bold; width:13%; font-size:13px;'>Código</td>
+            <td style='font-weight:bold; width:12%; font-size:13px;'>Medida</td>
+            <td style='font-weight:bold; width:30%; font-size:13px;'>Material</td>
+            <td style='font-weight:bold; width:12%; font-size:13px;'>Cantidad</td>
+            <td style='font-weight:bold; width:15%; font-size:13px;'>Precio Unit.</td>
+            <td style='font-weight:bold; width:15%; font-size:13px;'>Total ($)</td>
+        </tr>";
+
+                $subtotal         = 0;
+                $subtotalCantidad = 0;
+
+                foreach ($entrada->detalle as $det) {
+                    $totalCantidad    += $det->cantidad_inicial;
+                    $subtotalCantidad += $det->cantidad_inicial;
+
+                    $totalLinea  = $det->precio * $det->cantidad_inicial;
+                    $granTotal  += $totalLinea;
+                    $subtotal   += $totalLinea;
+
+                    $codigo    = $det->material->objetoEspecifico->codigo ?? '';
+                    $nombreMat = $det->material->nombre ?? '';
+                    $medida    = $det->material->unidadMedida->nombre ?? '';
+                    $precioFmt = number_format($det->precio, 4);
+                    $totalFmt  = number_format($totalLinea, 4);
+
+                    $tabla .= "
+        <tr>
+            <td style='font-size:12px;'>$codigo</td>
+            <td style='font-size:12px;'>$medida</td>
+            <td style='font-size:12px;'>$nombreMat</td>
+            <td style='font-size:12px;'>{$det->cantidad_inicial}</td>
+            <td style='font-size:12px;'>$ $precioFmt</td>
+            <td style='font-size:12px;'>$ $totalFmt</td>
+        </tr>";
+                }
+
+                $subtotalFmt         = number_format($subtotal, 4);
+                $subtotalCantidadFmt = number_format($subtotalCantidad, 2);
+
+                $tabla .= "
+        <tr>
+            <td colspan='3' style='font-weight:bold; font-size:12px; text-align:right;
+                                   border-top:1px solid #000; padding-top:3px;'>
+                Subtotal Cantidad:
+            </td>
+            <td style='font-weight:bold; font-size:12px; border-top:1px solid #000; padding-top:3px;'>
+                $subtotalCantidadFmt
+            </td>
+            <td style='font-weight:bold; font-size:12px; text-align:right;
+                        border-top:1px solid #000; padding-top:3px;'>
+                Subtotal:
+            </td>
+            <td style='font-weight:bold; font-size:12px; border-top:1px solid #000; padding-top:3px;'>
+                $ $subtotalFmt
+            </td>
+        </tr>
+    </tbody>
+</table><br>";
+            }
+
+            $granTotalFmt     = number_format($granTotal, 4);
+            $totalCantidadFmt = number_format($totalCantidad, 2);
+
+            $tabla .= "
+<table width='100%' style='margin-top:10px;'>
+    <tbody>
+        <tr>
+            <td style='font-weight:bold; font-size:14px; text-align:right;
+                        border-top:2px solid #000; padding-top:6px;'>
+                TOTAL CANTIDAD:&nbsp;&nbsp;
+            </td>
+            <td style='font-weight:bold; font-size:14px; width:12%;
+                        border-top:2px solid #000; padding-top:6px;'>
+                $totalCantidadFmt
+            </td>
+            <td style='font-weight:bold; font-size:14px; text-align:right;
+                        border-top:2px solid #000; padding-top:6px;'>
+                TOTAL GENERAL:&nbsp;&nbsp;
+            </td>
+            <td style='font-weight:bold; font-size:14px; width:18%;
+                        border-top:2px solid #000; padding-top:6px;'>
+                $ $granTotalFmt
+            </td>
+        </tr>
+    </tbody>
+</table>";
+        }
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function reportePDFProyectoCodigos($idproy, $desde, $hasta, $descripcion = '')
+    {
+        $start = Carbon::parse($desde)->startOfDay();
+        $end = Carbon::parse($hasta)->endOfDay();
+
+        $desdeFormat = Carbon::parse($desde)->format('d/m/Y');
+        $hastaFormat = Carbon::parse($hasta)->format('d/m/Y');
+        $descripcion = urldecode($descripcion);
+
+        $proyecto = DB::table('tipoproyecto')->where('id', $idproy)->first();
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+
+        // Las salidas incluyen los reingresos como cantidad NEGATIVA con la fecha del reingreso
+        $rows = DB::select("
+    WITH entradas AS (
+        SELECT
+            ed.id               AS id_entradadetalle,
+            ed.id_material,
+            ed.precio,
+            ed.codigo           AS codigo_detalle,
+            ed.nombre           AS nombre_copia,
+            ed.cantidad_inicial AS cantidad_entrada,
+            e.fecha             AS fecha_entrada
+        FROM entradas_detalle ed
+        JOIN entradas e ON e.id = ed.id_entradas
+        WHERE e.id_tipoproyecto = ?
+    ),
+    salidas AS (
+        SELECT
+            sd.id_entrada_detalle,
+            sd.cantidad_salida,
+            s.fecha AS fecha_salida
+        FROM salidas_detalle sd
+        JOIN salidas s ON s.id = sd.id_salida
+        WHERE s.id_tipoproyecto = ?
+
+        UNION ALL
+
+        SELECT
+            sd.id_entrada_detalle,
+            -r.cantidad AS cantidad_salida,
+            r.fecha     AS fecha_salida
+        FROM salidas_detalle_reingreso r
+        JOIN salidas_detalle sd ON sd.id = r.id_salida_detalle
+        JOIN salidas s          ON s.id  = sd.id_salida
+        WHERE s.id_tipoproyecto = ?
+    ),
+    in_before AS (
+        SELECT id_entradadetalle, SUM(cantidad_entrada) AS qty_in_before
+        FROM entradas WHERE fecha_entrada < ?
+        GROUP BY id_entradadetalle
+    ),
+    out_before AS (
+        SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty_out_before
+        FROM salidas WHERE fecha_salida < ?
+        GROUP BY id_entrada_detalle
+    ),
+    in_period AS (
+        SELECT id_entradadetalle, SUM(cantidad_entrada) AS qty_in_period
+        FROM entradas WHERE fecha_entrada >= ? AND fecha_entrada <= ?
+        GROUP BY id_entradadetalle
+    ),
+    out_period AS (
+        SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty_out_period
+        FROM salidas WHERE fecha_salida >= ? AND fecha_salida <= ?
+        GROUP BY id_entrada_detalle
+    )
+    SELECT
+        en.id_entradadetalle,
+        en.id_material,
+        obj.codigo                          AS codigo_obj,
+        COALESCE(m.nombre, en.nombre_copia) AS descripcion,
+        um.nombre                           AS unidad_medida,
+        en.precio,
+        COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)  AS saldo_inicial_cant,
+        COALESCE(ip.qty_in_period,  0)                                   AS entradas_cant,
+        COALESCE(op.qty_out_period, 0)                                   AS salidas_cant,
+        (COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)
+         + COALESCE(ip.qty_in_period, 0)
+         - COALESCE(op.qty_out_period, 0))                               AS saldo_final_cant,
+        ((COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)) * en.precio) AS saldo_inicial_money,
+        (COALESCE(ip.qty_in_period,  0) * en.precio)                                   AS entradas_money,
+        (COALESCE(op.qty_out_period, 0) * en.precio)                                   AS salidas_money,
+        ((COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)
+          + COALESCE(ip.qty_in_period, 0)
+          - COALESCE(op.qty_out_period, 0)) * en.precio)                               AS saldo_final_money
+    FROM entradas en
+    LEFT JOIN materiales m          ON m.id  = en.id_material
+    LEFT JOIN objeto_especifico obj ON obj.id = m.id_objespecifico
+    LEFT JOIN unidadmedida um       ON um.id  = m.id_medida
+    LEFT JOIN in_before  ib ON ib.id_entradadetalle  = en.id_entradadetalle
+    LEFT JOIN out_before ob ON ob.id_entrada_detalle = en.id_entradadetalle
+    LEFT JOIN in_period  ip ON ip.id_entradadetalle  = en.id_entradadetalle
+    LEFT JOIN out_period op ON op.id_entrada_detalle = en.id_entradadetalle
+    ORDER BY obj.codigo, descripcion, en.precio
+    ", [
+            $idproy, $idproy, $idproy,
+            $start->toDateString(), $start->toDateString(),
+            $start->toDateString(), $end->toDateString(),
+            $start->toDateString(), $end->toDateString(),
+        ]);
+
+        $totales = [
+            'inicial_cant' => 0, 'entradas_cant' => 0,
+            'salidas_cant' => 0, 'final_cant' => 0,
+            'inicial_money' => 0.0, 'entradas_money' => 0.0,
+            'salidas_money' => 0.0, 'final_money' => 0.0,
+        ];
+
+        $sumPorCodigo = [];
+
+        foreach ($rows as $r) {
+            $totales['inicial_cant'] += (int)($r->saldo_inicial_cant ?? 0);
+            $totales['entradas_cant'] += (int)($r->entradas_cant ?? 0);
+            $totales['salidas_cant'] += (int)($r->salidas_cant ?? 0);
+            $totales['final_cant'] += (int)($r->saldo_final_cant ?? 0);
+            $totales['inicial_money'] += (float)($r->saldo_inicial_money ?? 0);
+            $totales['entradas_money'] += (float)($r->entradas_money ?? 0);
+            $totales['salidas_money'] += (float)($r->salidas_money ?? 0);
+            $totales['final_money'] += (float)($r->saldo_final_money ?? 0);
+
+            $codigo = $r->codigo_obj ?? 'SIN-CODIGO';
+
+            if (!isset($sumPorCodigo[$codigo])) {
+                $sumPorCodigo[$codigo] = [
+                    'codigo' => $codigo,
+                    'inicial_cant' => 0, 'entradas_cant' => 0,
+                    'salidas_cant' => 0, 'final_cant' => 0,
+                    'inicial_money' => 0.0, 'entradas_money' => 0.0,
+                    'salidas_money' => 0.0, 'final_money' => 0.0,
+                ];
+            }
+
+            $sumPorCodigo[$codigo]['inicial_cant'] += (int)($r->saldo_inicial_cant ?? 0);
+            $sumPorCodigo[$codigo]['entradas_cant'] += (int)($r->entradas_cant ?? 0);
+            $sumPorCodigo[$codigo]['salidas_cant'] += (int)($r->salidas_cant ?? 0);
+            $sumPorCodigo[$codigo]['final_cant'] += (int)($r->saldo_final_cant ?? 0);
+            $sumPorCodigo[$codigo]['inicial_money'] += (float)($r->saldo_inicial_money ?? 0);
+            $sumPorCodigo[$codigo]['entradas_money'] += (float)($r->entradas_money ?? 0);
+            $sumPorCodigo[$codigo]['salidas_money'] += (float)($r->salidas_money ?? 0);
+            $sumPorCodigo[$codigo]['final_money'] += (float)($r->saldo_final_money ?? 0);
+        }
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir' => sys_get_temp_dir(),
+            'format' => 'LETTER',
+            'orientation' => 'L',
+        ]);
+
+        $mpdf->SetTitle('Reporte por Proyecto');
+        $mpdf->showImageErrors = false;
+
+        $logoalcaldia = 'images/gobiernologo.jpg';
+        $nombreProyecto = $proyecto->nombre ?? 'Proyecto';
+
+        // ── Encabezado ────────────────────────────────────────────────────
+        $encabezado = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE DE SALDOS DE MATERIALES SOBRANTES
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>GEAD-002-REPO</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>
+<strong>PROYECTO DE ORIGEN DE LOS MATERIALES:</strong> {$nombreProyecto}<br>
+<strong>PERIODO: {$desdeFormat} AL {$hastaFormat}</strong><br><br>
+";
+
+        if (file_exists(public_path('css/cssbodega.css'))) {
+            $stylesheet = file_get_contents(public_path('css/cssbodega.css'));
+            $mpdf->WriteHTML($stylesheet, \Mpdf\HTMLParserMode::HEADER_CSS);
+        }
+
+        // ── Tabla detalle ─────────────────────────────────────────────────
+        $html = $encabezado;
+        $html .= "
+<table width='100%' border='1' cellspacing='0' cellpadding='4'
+   style='border-collapse:collapse; font-size:10px; margin-top:8px;'>
+<thead style='background:#f2f4f8;'>
+    <tr>
+        <th style='width:3%;'>#</th>
+        <th style='width:8%; text-align: center'>COD PRESUP.</th>
+         <th style='width:8%; text-align: center'>U. MEDIDA</th>
+        <th style='text-align: center'>DESCRIPCIÓN</th>
+        <th style='text-align:center; width:7%;'>PRECIO UNITARIO</th>
+        <th style='text-align:center; width:8%;'>EXISTENCIA INICIAL</th>
+        <th style='text-align:center; width:8%;'>\$ SALDO INICIAL</th>
+        <th style='text-align:center; width:8%;'>ENTRADAS</th>
+        <th style='text-align:center; width:9%;'>\$ ENTRADAS</th>
+        <th style='text-align:center; width:8%;'>SALIDAS TOTALES</th>
+        <th style='text-align:center; width:8%;'>SALDO POR SALIDAS</th>
+        <th style='text-align:center; width:8%;'>EXISTENCIA ACTUAL</th>
+        <th style='text-align:center; width:8%;'>SALDO EXISTENCIA ACTUAL</th>
+    </tr>
+</thead>
+<tbody>
+";
+
+        $i = 1;
+        foreach ($rows as $r) {
+            $tieneCodigo = !empty($r->codigo_obj);
+            $codigoHtml = $tieneCodigo
+                ? e($r->codigo_obj)
+                : "<span style='color:#dc3545; font-weight:bold;'>S/C</span>";
+
+            $html .= "
+<tr>
+<td>{$i}</td>
+<td style='text-align:center;'>{$codigoHtml}</td>
+<td style='text-align:center;'>" . e($r->unidad_medida ?? 'N/A') . "</td>
+<td>" . e($r->descripcion) . "</td>
+<td style='text-align:right;'>$" . number_format($r->precio ?? 0, 4) . "</td>
+<td style='text-align:right;'>" . number_format($r->saldo_inicial_cant ?? 0) . "</td>
+<td style='text-align:right;'>$" . number_format($r->saldo_inicial_money ?? 0, 2) . "</td>
+<td style='text-align:right;'>" . number_format($r->entradas_cant ?? 0) . "</td>
+<td style='text-align:right;'>$" . number_format($r->entradas_money ?? 0, 2) . "</td>
+<td style='text-align:right;'>" . number_format($r->salidas_cant ?? 0) . "</td>
+<td style='text-align:right;'>$" . number_format($r->salidas_money ?? 0, 2) . "</td>
+<td style='text-align:right;'>" . number_format($r->saldo_final_cant ?? 0) . "</td>
+<td style='text-align:right;'>$" . number_format($r->saldo_final_money ?? 0, 2) . "</td>
+</tr>
+";
+            $i++;
+        }
+
+        if (!$rows) {
+            $html .= "<tr><td colspan='13' style='text-align:center; color:#888;'>Sin registros en el rango seleccionado.</td></tr>";
+        }
+
+        $html .= "
+</tbody>
+<tfoot>
+    <tr style='font-weight:bold; background:#f9fafb;'>
+        <td colspan='5' style='text-align:right;'>TOTALES:</td>
+        <td style='text-align:right;'>" . number_format($totales['inicial_cant']) . "</td>
+        <td style='text-align:right;'>$" . number_format($totales['inicial_money'], 2) . "</td>
+        <td style='text-align:right;'>" . number_format($totales['entradas_cant']) . "</td>
+        <td style='text-align:right;'>$" . number_format($totales['entradas_money'], 2) . "</td>
+        <td style='text-align:right;'>" . number_format($totales['salidas_cant']) . "</td>
+        <td style='text-align:right;'>$" . number_format($totales['salidas_money'], 2) . "</td>
+        <td style='text-align:right;'>" . number_format($totales['final_cant']) . "</td>
+        <td style='text-align:right;'>$" . number_format($totales['final_money'], 2) . "</td>
+    </tr>
+</tfoot>
+</table>
+";
+
+        // ── Resumen del período ───────────────────────────────────────────
+        $html .= "
+<br>
+<table width='55%' border='1' cellspacing='0' cellpadding='6'
+   style='border-collapse:collapse; font-size:12px;'>
+<tr style='background:#eef3ff; font-weight:bold; text-align:center;'>
+    <td colspan='3'>Resumen del período {$desdeFormat} - {$hastaFormat}</td>
+</tr>
+<tr style='font-weight:bold; background:#f9fafb;'>
+    <td></td>
+    <td style='text-align:right;'>Cantidad</td>
+    <td style='text-align:right;'>Dinero ($)</td>
+</tr>
+<tr>
+    <td>Saldo inicial</td>
+    <td style='text-align:right;'>" . number_format($totales['inicial_cant']) . "</td>
+    <td style='text-align:right;'>$" . number_format($totales['inicial_money'], 2) . "</td>
+</tr>
+<tr>
+    <td>Ingresó (Entradas del período)</td>
+    <td style='text-align:right;'>" . number_format($totales['entradas_cant']) . "</td>
+    <td style='text-align:right;'>$" . number_format($totales['entradas_money'], 2) . "</td>
+</tr>
+<tr>
+    <td>Salió (Salidas del período)</td>
+    <td style='text-align:right;'>" . number_format($totales['salidas_cant']) . "</td>
+    <td style='text-align:right;'>$" . number_format($totales['salidas_money'], 2) . "</td>
+</tr>
+<tr style='font-weight:bold;'>
+    <td>Disponible al cierre (Saldo final)</td>
+    <td style='text-align:right;'>" . number_format($totales['final_cant']) . "</td>
+    <td style='text-align:right;'>$" . number_format($totales['final_money'], 2) . "</td>
+</tr>
+</table>
+";
+
+        // ── Resumen por código objeto específico ──────────────────────────
+        if (!empty($sumPorCodigo)) {
+
+            $totalSaldoFinalCodigos = 0;
+
+            $html .= "
+<br><br>
+<table width='100%' border='1' cellspacing='0' cellpadding='4'
+   style='border-collapse:collapse; font-size:11px;'>
+<thead style='background:#f2f4f8;'>
+    <tr>
+        <th style='width:4%;'>#</th>
+        <th style='width:10%;'>COD. PRESUP.</th>
+        <th style='text-align:right; width:6%;'>INICIAL</th>
+        <th style='text-align:right; width:10%;'>\$ INICIAL</th>
+        <th style='text-align:right; width:6%;'>ENTRADAS</th>
+        <th style='text-align:right; width:10%;'>\$ ENTRADAS</th>
+        <th style='text-align:right; width:6%;'>SALIDAS</th>
+        <th style='text-align:right; width:10%;'>\$ SALIDAS</th>
+        <th style='text-align:right; width:6%;'>SALDO</th>
+        <th style='text-align:right; width:10%;'>\$ SALDO</th>
+    </tr>
+</thead>
+<tbody>
+";
+
+            $j = 1;
+            foreach ($sumPorCodigo as $s) {
+
+                $totalSaldoFinalCodigos += (float)$s['final_money'];
+
+                $html .= "
+<tr>
+<td>{$j}</td>
+<td>" . e($s['codigo']) . "</td>
+<td style='text-align:right;'>" . number_format($s['inicial_cant']) . "</td>
+<td style='text-align:right;'>$" . number_format($s['inicial_money'], 2) . "</td>
+<td style='text-align:right;'>" . number_format($s['entradas_cant']) . "</td>
+<td style='text-align:right;'>$" . number_format($s['entradas_money'], 2) . "</td>
+<td style='text-align:right;'>" . number_format($s['salidas_cant']) . "</td>
+<td style='text-align:right;'>$" . number_format($s['salidas_money'], 2) . "</td>
+<td style='text-align:right;'>" . number_format($s['final_cant']) . "</td>
+<td style='text-align:right;'>$" . number_format($s['final_money'], 2) . "</td>
+</tr>
+";
+                $j++;
+            }
+
+            $html .= "
+<tr style='font-weight:bold; background:#f9fafb;'>
+    <td colspan='9' style='text-align:right;'>TOTAL</td>
+    <td style='text-align:right;'>$" . number_format($totalSaldoFinalCodigos, 2) . "</td>
+</tr>
+</tbody>
+</table>
+";
+        }
+
+        // ── Observaciones ─────────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+   style='border-collapse:collapse; font-size:11px; margin-top:{$informacionGeneral->px_observaciones}px;'>
+<tr style='background:#f2f4f8;'>
+    <td style='font-weight:bold; font-size: 14px'>Observaciones: </td>
+</tr>
+<tr>
+    <td style='height:50px; font-size: 14px; vertical-align:top;'>$descripcion</td>
+</tr>
+</table>
+";
+
+        // ── Firmas ────────────────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-top:{$informacionGeneral->px_firmas}px; font-size:11px;'>
+<tr>
+    <td style='width:50%; padding-right:40px; vertical-align:top;'>
+        <strong>ELABORADO POR:</strong><br><br><br>
+        <table width='100%' style='border-collapse:collapse;'>
+            <tr>
+                <td style='width:20%;'>FIRMA:</td>
+                <td style='border-bottom:0.8px solid #000; width:75%;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td>NOMBRE:</td>
+                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td>CARGO:</td>
+                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td colspan='2' style='text-align:center;'>[ENCARGADO DE BODEGA DE PROYECTO O RESPONSABLE ASIGNADO]</td>
+            </tr>
+        </table>
+    </td>
+   <td style='width:50%; padding-left:40px; vertical-align:top;'>
+        <strong>REVISADO POR:</strong><br><br><br>
+        <table width='100%' style='border-collapse:collapse;'>
+            <tr>
+                <td style='width:20%;'>FIRMA:</td>
+                <td style='border-bottom:0.8px solid #000; width:85%;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td>NOMBRE:</td>
+                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td>CARGO:</td>
+                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
+            </tr>
+            <tr><td colspan='2' style='height:20px;'></td></tr>
+            <tr>
+                <td colspan='2' style='text-align:center;'>JEFE INMEDIATO</td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+";
+
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+
+    public function reporteDestinoSobrantes($idtrans, $tipo, Request $request)
+    {
+        $tipo = strtolower(trim($tipo));
+
+        $infoProyecto  = TipoProyecto::find($idtrans);
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia  = 'images/logo.png';
+
+        $desde = $request->query('desde');
+        $hasta = $request->query('hasta');
+
+
+        // Validar si fecha desde es menor a fecha de cierre
+        if ($desde && $infoProyecto->fecha_cierre) {
+
+            $fechaDesde = Carbon::parse($desde);
+            $fechaCierre = Carbon::parse($infoProyecto->fecha_cierre);
+            $fechaCierreFormat = Carbon::parse($infoProyecto->fecha_cierre)->format('d-m-Y');
+
+            if ($fechaDesde->lt($fechaCierre)) {
+                return response()->json([
+                    'mensaje' => 'La fecha desde no puede ser menor a la fecha de cierre del proyecto: ' . $fechaCierreFormat
+                ]);
+            }
+        }
+
+        $transferencia = Transferencia::where('id_tipoproyecto_origen', $idtrans)
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if (!$transferencia) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:red;'>
+Este proyecto no tiene registro de cierre generado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        $fechaCierre = date("d-m-Y", strtotime($transferencia->fecha));
+
+        $periodoTexto = ($desde && $hasta)
+            ? date('d/m/Y', strtotime($desde)) . ' AL ' . date('d/m/Y', strtotime($hasta))
+            : 'Todas las fechas';
+
+        $tituloTipo = $tipo === 'proyecto'
+            ? "REPORTE DE SALIDAS DE MATERIALES SOBRANTES<br>TRANSFERIDOS A PROYECTO DE INVERSIÓN PÚBLICA"
+            : "REPORTE DE SALIDAS DE MATERIALES SOBRANTES<br>PARA MANTENIMIENTO DE INSTALACIONES MUNICIPALES";
+
+        $codigoPDF = 'GEAD-002-REPO';
+
+        $colorTipo = '#000000';
+        $textoTipo = $tipo === 'proyecto'
+            ? 'TRANSFERENCIA A PROYECTO DE INVERSIÓN PÚBLICA'
+            : 'SALIDA GENERAL — MANTENIMIENTO DE INSTALACIONES MUNICIPALES';
+
+        // ── Obtener los id_salida que corresponden a despachos de sobrantes ───
+        $tipoSalidaBuscado = $tipo === 'proyecto' ? 'proyecto' : 'general';
+
+        $idsSalidaValidos = Transferencia::where('id_tipoproyecto_origen', $idtrans)
+            ->where('tipo_salida', $tipoSalidaBuscado)
+            ->whereNotNull('id_salida')
+            ->pluck('id_salida')
+            ->toArray();
+
+        if (empty($idsSalidaValidos)) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:#888; padding:20px;'>
+No hay registros para este proyecto en el rango de fechas seleccionado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        // ── Salidas reales, limitadas a los despachos de sobrantes ────────────
+        $salidasQuery = SalidasDetalle::whereHas('salida', function ($q) use ($idsSalidaValidos, $idtrans, $desde, $hasta) {
+            $q->whereIn('id', $idsSalidaValidos)
+                ->where('id_tipoproyecto', $idtrans);
+
+            if ($desde) $q->whereDate('fecha', '>=', $desde);
+            if ($hasta) $q->whereDate('fecha', '<=', $hasta);
+        })
+            ->with([
+                'salida',
+                'entradaDetalle.material.unidadMedida',
+                'entradaDetalle.material.objetoEspecifico',
+            ])
+            ->get();
+
+        // ── Agrupar por PROYECTO DESTINO (o "general") ─────────────────────────
+        // Para tipo 'proyecto': se agrupa por id_tipoproyecto_transferencia.
+        // Para tipo 'general':  todo cae en una sola agrupación con id 0.
+        //
+        // Dentro de cada agrupación, los materiales con el mismo id_material y
+        // mismo precio unitario se fusionan acumulando la cantidad.
+        $porDestino = [];
+
+        foreach ($salidasQuery as $sd) {
+
+            if ($sd->cantidad_salida <= 0) continue;
+
+            $entradaDet = $sd->entradaDetalle;
+            $material   = $entradaDet?->material;
+
+            // Código del objeto específico
+            $codigoObjEsp = '—';
+            if ($material) {
+                if ($material->relationLoaded('objetoEspecifico') && $material->objetoEspecifico) {
+                    $codigoObjEsp = $material->objetoEspecifico->codigo ?? '—';
+                } elseif (!empty($material->id_objespecifico)) {
+                    $objEsp = DB::table('objeto_especifico')
+                        ->where('id', $material->id_objespecifico)
+                        ->first();
+                    $codigoObjEsp = $objEsp->codigo ?? '—';
+                }
+            }
+
+            // Determinar la clave de agrupación según el tipo
+            if ($tipo === 'proyecto') {
+                $idDestino = (int) ($sd->salida->id_tipoproyecto_transferencia ?? 0);
+            } else {
+                $idDestino = 0;   // todas las salidas generales en un solo grupo
+            }
+
+            // Cabecera del grupo (una sola vez)
+            if (!isset($porDestino[$idDestino])) {
+                if ($tipo === 'proyecto') {
+                    $proyectoDestNombre = $idDestino
+                        ? (TipoProyecto::find($idDestino)?->nombre ?? '—')
+                        : '—';
+                } else {
+                    $proyectoDestNombre = 'MANTENIMIENTO DE INSTALACIONES MUNICIPALES';
+                }
+
+                $porDestino[$idDestino] = [
+                    'proyecto_destino' => $proyectoDestNombre,
+                    'materiales'       => [],
+                ];
+            }
+
+            $precio     = (float) ($entradaDet?->precio ?? 0);
+            $cantidad   = (float) $sd->cantidad_salida;
+            $nombre     = $material?->nombre ?? $entradaDet?->nombre ?? '—';
+            $idMaterial = $material?->id ?? ('X' . md5($nombre));
+
+            // Clave de unión: mismo material + mismo precio unitario.
+            $clave = $idMaterial . '|' . number_format($precio, 4, '.', '');
+
+            if (!isset($porDestino[$idDestino]['materiales'][$clave])) {
+                $porDestino[$idDestino]['materiales'][$clave] = [
+                    'nombre'          => $nombre,
+                    'medida'          => $material?->unidadMedida?->nombre ?? '—',
+                    'codigo'          => $codigoObjEsp,
+                    'cant_despachada' => 0,
+                    'precio'          => $precio,
+                ];
+            }
+
+            // Acumular la cantidad en la fila unificada
+            $porDestino[$idDestino]['materiales'][$clave]['cant_despachada'] += $cantidad;
+        }
+
+        if (empty($porDestino)) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:#888; padding:20px;'>
+No hay registros para este proyecto en el rango de fechas seleccionado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        $granTotal = 0;
+
+        // Acumulador de totales por código objeto específico (cruza todos los destinos)
+        $totalPorCodigo = [];
+
+        $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+        $mpdf->SetTitle('Destino de Sobrantes');
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado institucional ──────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:14px; font-weight:bold;'>
+        {$tituloTipo}
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'>
+                    {$codigoPDF}
+                </td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table><br>";
+
+        // ── Datos generales ───────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='margin-bottom:8px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Proyecto de origen:</span> {$infoProyecto->nombre}
+    </td>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Fecha de cierre:</span> {$fechaCierre}
+    </td>
+</tr>
+
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Período:</span> {$periodoTexto}
+    </td>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Generado:</span> {$fechaGenerado}
+    </td>
+</tr>
+</table>";
+
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // Función auxiliar para imprimir la fila de subtotal por objeto específico
+        $filaSubtotalCodigo = function ($codigo, $cantidad, $monto) {
+            return "
+    <tr>
+        <td colspan='3' style='font-weight:bold; font-size:11px; text-align:center;
+                                border:0.8px solid #000; padding:5px 4px; background:#e8eef7;'>
+            SUBTOTAL [" . e($codigo) . "]
+        </td>
+        <td style='font-weight:bold; font-size:11px; text-align:center;
+                    border:0.8px solid #000; padding:5px 4px; background:#e8eef7;'>
+            " . number_format($cantidad, 2) . "
+        </td>
+        <td style='border:0.8px solid #000; padding:5px 4px; background:#e8eef7;'></td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#e8eef7;'>
+            $ " . number_format($monto, 4) . "
+        </td>
+    </tr>";
+        };
+
+        // ── Una sección por cada destino unificado ────────────────────────────
+        foreach ($porDestino as $idDestino => $grupo) {
+
+            $subtotalDestino = 0;
+
+            // Ordenar los materiales por código objeto específico para agrupar
+            $materialesOrdenados = $grupo['materiales'];
+            uasort($materialesOrdenados, function ($a, $b) {
+                return strcmp($a['codigo'], $b['codigo']);
+            });
+
+            // Cabecera del bloque: solo el proyecto destino (tipo proyecto)
+            // o "MANTENIMIENTO DE INSTALACIONES MUNICIPALES" (tipo general)
+            $etiquetaCabecera = $tipo === 'proyecto' ? 'Proyecto destino:' : 'Destino:';
+
+            $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:10px;'>
+<tr>
+    <td style='font-size:12px; padding:4px 6px;
+               border:0.8px solid #000; background:#f2f4f8;'>
+        <span style='font-weight:bold;'>{$etiquetaCabecera}</span>
+        {$grupo['proyecto_destino']}
+    </td>
+</tr>
+</table>";
+
+            $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:14px;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:10%;'>Obj.<br>Espec.</th>
+        <th style='{$thStyle} width:45%;'>Material</th>
+        <th style='{$thStyle} width:10%;'>Medida</th>
+        <th style='{$thStyle} width:11%;'>Cant.<br>Despachada</th>
+        <th style='{$thStyle} width:12%;'>Precio<br>Unit.</th>
+        <th style='{$thStyle} width:12%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+            // Variables para el subtotal por objeto específico dentro del destino
+            $codigoActual = null;
+            $cantGrupo    = 0;
+            $montoGrupo   = 0;
+
+            foreach ($materialesOrdenados as $mat) {
+
+                $totalLinea       = $mat['cant_despachada'] * $mat['precio'];
+                $subtotalDestino += $totalLinea;
+                $granTotal       += $totalLinea;
+
+                // Acumular en el resumen global por código objeto específico
+                $codObj = $mat['codigo'];
+                if (!isset($totalPorCodigo[$codObj])) {
+                    $totalPorCodigo[$codObj] = [
+                        'codigo'   => $codObj,
+                        'cantidad' => 0,
+                        'total'    => 0,
+                    ];
+                }
+                $totalPorCodigo[$codObj]['cantidad'] += $mat['cant_despachada'];
+                $totalPorCodigo[$codObj]['total']    += $totalLinea;
+
+                // Si cambió el código, cerrar el grupo anterior
+                if ($codigoActual !== null && $codObj !== $codigoActual) {
+                    $tabla .= $filaSubtotalCodigo($codigoActual, $cantGrupo, $montoGrupo);
+                    $cantGrupo  = 0;
+                    $montoGrupo = 0;
+                }
+
+                $codigoActual = $codObj;
+                $cantGrupo   += $mat['cant_despachada'];
+                $montoGrupo  += $totalLinea;
+
+                $precioFmt = '$ ' . number_format($mat['precio'], 4);
+                $totalFmt  = '$ ' . number_format($totalLinea, 4);
+
+                $tabla .= "
+<tr>
+    <td style='{$tdC}'>{$mat['codigo']}</td>
+    <td style='{$tdStyle}'>{$mat['nombre']}</td>
+    <td style='{$tdC}'>{$mat['medida']}</td>
+    <td style='{$tdC} font-weight:bold;'>" . number_format($mat['cant_despachada']) . "</td>
+    <td style='{$tdR}'>{$precioFmt}</td>
+    <td style='{$tdR}'>{$totalFmt}</td>
+</tr>";
+            }
+
+            // Cerrar el subtotal del último grupo de este destino
+            if ($codigoActual !== null) {
+                $tabla .= $filaSubtotalCodigo($codigoActual, $cantGrupo, $montoGrupo);
+            }
+
+            $subtotalFmt = '$ ' . number_format($subtotalDestino, 4);
+
+            $etiquetaSubtotal = $tipo === 'proyecto'
+                ? 'Subtotal del proyecto destino:'
+                : 'Subtotal:';
+
+            $tabla .= "
+    <tr>
+        <td colspan='5' style='font-weight:bold; font-size:11px; text-align:right;
+                                border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            {$etiquetaSubtotal}
+        </td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            {$subtotalFmt}
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ── Total general ─────────────────────────────────────────────────────
+        $granTotalFmt = '$ ' . number_format($granTotal, 4);
+
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-top:4px;'>
+<tr>
+    <td style='font-weight:bold; font-size:12px; text-align:right;
+               border:0.8px solid #000; padding:5px 4px;'>
+        TOTAL GENERAL:
+    </td>
+    <td style='font-weight:bold; font-size:12px; width:12%;
+               border:0.8px solid #000; padding:5px 4px;'>
+        {$granTotalFmt}
+    </td>
+</tr>
+</table>";
+
+        // ── Resumen: totales por código objeto específico ─────────────────────
+        if (!empty($totalPorCodigo)) {
+
+            ksort($totalPorCodigo);   // ordena por código
+
+            $tabla .= "
+<br>
+<table width='60%' style='border-collapse:collapse; margin-top:8px;'>
+<thead>
+    <tr>
+        <td colspan='3' style='{$thStyle} font-size:12px;'>
+            RESUMEN POR CÓDIGO OBJETO ESPECÍFICO
+        </td>
+    </tr>
+    <tr>
+        <th style='{$thStyle} width:30%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:30%;'>Cant. Total</th>
+        <th style='{$thStyle} width:40%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+            foreach ($totalPorCodigo as $tc) {
+                $tabla .= "
+    <tr>
+        <td style='{$tdC}'>" . e($tc['codigo']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>" . number_format($tc['cantidad']) . "</td>
+        <td style='{$tdR}'>$ " . number_format($tc['total'], 4) . "</td>
+    </tr>";
+            }
+
+            $tabla .= "
+    <tr>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            TOTAL:
+        </td>
+        <td style='border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'></td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px 4px; background:#d9e1f2;'>
+            $ " . number_format($granTotal, 4) . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('destino');
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+
+
+    public function reporteDestinoSobrantesDescriptivo($idtrans, Request $request)
+    {
+
+        $infoProyecto  = TipoProyecto::find($idtrans);
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia  = 'images/logo.png';
+
+        $desde = $request->query('desde');
+        $hasta = $request->query('hasta');
+
+        // ── Validar fecha desde vs fecha de cierre (solo si tiene fecha_cierre) ──
+        if ($desde && !empty($infoProyecto->fecha_cierre)) {
+            $fechaDesde        = Carbon::parse($desde);
+            $fechaCierre       = Carbon::parse($infoProyecto->fecha_cierre);
+            $fechaCierreFormat = $fechaCierre->format('d-m-Y');
+
+            if ($fechaDesde->lt($fechaCierre)) {
+                $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+                $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:red; padding:20px;'>
+            La fecha desde no puede ser menor a la fecha de cierre del proyecto: {$fechaCierreFormat}
+        </p>", 2);
+                $mpdf->Output();
+                return;
+            }
+        }
+
+        // ── Verificar que el proyecto tenga cierre ────────────────────────────
+        $transferenciaCierre = Transferencia::where('id_tipoproyecto_origen', $idtrans)
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if (!$transferenciaCierre) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:red;'>
+Este proyecto no tiene registro de cierre generado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        $fechaCierre = date("d-m-Y", strtotime($transferenciaCierre->fecha));
+
+        $periodoTexto = ($desde && $hasta)
+            ? date('d/m/Y', strtotime($desde)) . ' AL ' . date('d/m/Y', strtotime($hasta))
+            : 'Todas las fechas';
+
+        $codigoPDF = 'GEAD-003-REPO';
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN A: TRANSFERENCIAS A OTRO PROYECTO
+        // ══════════════════════════════════════════════════════════════════════
+        $idsSalidaProyecto = Transferencia::where('id_tipoproyecto_origen', $idtrans)
+            ->where('tipo_salida', 'proyecto')
+            ->whereNotNull('id_salida')
+            ->pluck('id_salida')
+            ->toArray();
+
+        $salidasProyecto = collect();
+        if (!empty($idsSalidaProyecto)) {
+            $salidasProyecto = SalidasDetalle::whereHas('salida', function ($q) use ($idsSalidaProyecto, $idtrans, $desde, $hasta) {
+                $q->whereIn('id', $idsSalidaProyecto)
+                    ->where('id_tipoproyecto', $idtrans);
+                if ($desde) $q->whereDate('fecha', '>=', $desde);
+                if ($hasta) $q->whereDate('fecha', '<=', $hasta);
+            })
+                ->with([
+                    'salida.proyectoTransferencia',
+                    'entradaDetalle.material.unidadMedida',
+                    'entradaDetalle.material.objetoEspecifico',
+                ])
+                ->get();
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN B: SALIDAS GENERALES
+        // ══════════════════════════════════════════════════════════════════════
+        $idsSalidaGeneral = Transferencia::where('id_tipoproyecto_origen', $idtrans)
+            ->where('tipo_salida', 'general')
+            ->whereNotNull('id_salida')
+            ->pluck('id_salida')
+            ->toArray();
+
+        $salidasGeneral = collect();
+        if (!empty($idsSalidaGeneral)) {
+            $salidasGeneral = SalidasDetalle::whereHas('salida', function ($q) use ($idsSalidaGeneral, $idtrans, $desde, $hasta) {
+                $q->whereIn('id', $idsSalidaGeneral)
+                    ->where('id_tipoproyecto', $idtrans);
+                if ($desde) $q->whereDate('fecha', '>=', $desde);
+                if ($hasta) $q->whereDate('fecha', '<=', $hasta);
+            })
+                ->with([
+                    'salida',
+                    'entradaDetalle.material.unidadMedida',
+                    'entradaDetalle.material.objetoEspecifico',
+                ])
+                ->get();
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN C: RESERVAS
+        // ══════════════════════════════════════════════════════════════════════
+        $reservasQuery = DB::table('reservas')
+            ->where('id_tipoproyecto', $idtrans);
+
+        if ($desde) $reservasQuery->whereDate('fecha_reserva', '>=', $desde);
+        if ($hasta) $reservasQuery->whereDate('fecha_reserva', '<=', $hasta);
+
+        $reservas = $reservasQuery->orderBy('fecha_reserva', 'asc')->get();
+
+        $idsEntDet = $reservas->pluck('id_entrada_detalle')->unique()->filter()->toArray();
+        $detallesReservas = collect();
+        if (!empty($idsEntDet)) {
+            $detallesReservas = EntradasDetalle::with([
+                'material.unidadMedida',
+                'material.objetoEspecifico',
+            ])->whereIn('id', $idsEntDet)->get()->keyBy('id');
+        }
+
+        // ── Si TODO está vacío, mostrar mensaje ───────────────────────────────
+        if ($salidasProyecto->isEmpty() && $salidasGeneral->isEmpty() && $reservas->isEmpty()) {
+            $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:#888; padding:20px;'>
+No hay registros para este proyecto en el rango de fechas seleccionado.</p>", 2);
+            $mpdf->Output();
+            return;
+        }
+
+        $mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir(), 'format' => 'LETTER-P']);
+        $mpdf->SetTitle('Descriptivo de Destinos');
+        $mpdf->showImageErrors = false;
+
+        // ══════════════════════════════════════════════════════════════════════
+        // Encabezado institucional
+        // ══════════════════════════════════════════════════════════════════════
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:14px; font-weight:bold;'>
+        REPORTE DESCRIPTIVO DE DESTINO<br>
+        DE MATERIALES SOBRANTES
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'>
+
+                </td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table><br>";
+
+        // ── Datos generales ───────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='margin-bottom:8px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Proyecto de origen:</span> {$infoProyecto->nombre}
+    </td>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Fecha de cierre:</span> {$fechaCierre}
+    </td>
+</tr>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Período:</span> {$periodoTexto}
+    </td>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Generado:</span> {$fechaGenerado}
+    </td>
+</tr>
+</table>";
+
+        // ══════════════════════════════════════════════════════════════════════
+        // Estilos comunes
+        // ══════════════════════════════════════════════════════════════════════
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // Acumuladores globales
+        $granTotalProy    = 0;
+        $granTotalGral    = 0;
+        $granTotalReserva = 0;
+
+        // ═══ Consolidado por objeto específico (cruza las 3 secciones) ════════
+        // ['codigo' => ['cantidad' => x, 'total' => y, 'nombre_obj' => z]]
+        $consolidadoObjEsp = [];
+
+        // Helper para acumular en el consolidado
+        $acumularConsolidado = function ($codigo, $nombreObj, $cantidad, $total) use (&$consolidadoObjEsp) {
+            $codigo = $codigo ?: '—';
+            if (!isset($consolidadoObjEsp[$codigo])) {
+                $consolidadoObjEsp[$codigo] = [
+                    'codigo'     => $codigo,
+                    'nombre_obj' => $nombreObj ?? '',
+                    'cantidad'   => 0,
+                    'total'      => 0,
+                ];
+            }
+            $consolidadoObjEsp[$codigo]['cantidad'] += $cantidad;
+            $consolidadoObjEsp[$codigo]['total']    += $total;
+        };
+
+        // Helper para fila de subtotal por objeto específico dentro de cada sección
+        $filaSubtotalObjEsp = function ($codigo, $cantidad, $monto, $colspanLabel, $colspanEnd, $bg = '#e8eef7') use ($tdStyle) {
+            $cantFmt  = number_format($cantidad, 2, '.', ',');
+            $montoFmt = number_format($monto, 4);
+            $extraCols = '';
+            for ($i = 0; $i < $colspanEnd; $i++) {
+                $extraCols .= "<td style='border:0.8px solid #000; background:{$bg};'></td>";
+            }
+            return "
+    <tr>
+        <td colspan='{$colspanLabel}' style='font-weight:bold; font-size:11px; text-align:right;
+                                background:{$bg}; padding:4px; border:0.8px solid #000;'>
+            SUBTOTAL OBJ. ESPEC. [" . e($codigo) . "]
+        </td>
+        <td style='font-weight:bold; font-size:11px; text-align:center;
+                    background:{$bg}; padding:4px; border:0.8px solid #000;'>
+            {$cantFmt}
+        </td>
+        <td style='background:{$bg}; border:0.8px solid #000;'></td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    background:{$bg}; padding:4px; border:0.8px solid #000;'>
+            \$ {$montoFmt}
+        </td>
+        {$extraCols}
+    </tr>";
+        };
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN A — TRANSFERENCIAS A OTRO PROYECTO
+        // ══════════════════════════════════════════════════════════════════════
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-top:14px; margin-bottom:4px;'>
+<tr>
+    <td style='font-size:13px; padding:6px 8px; font-weight:bold;
+               border:0.8px solid #1a5c3a; background:#d4edda; color:#155724;'>
+        SECCIÓN A — TRANSFERENCIAS A OTRO PROYECTO
+    </td>
+</tr>
+</table>";
+
+        if ($salidasProyecto->isEmpty()) {
+            $tabla .= "<p style='font-size:11px; color:#888; padding:6px 0;'>
+            Sin movimientos en este rango.
+        </p>";
+        } else {
+            // Agrupar por proyecto destino
+            $porProyecto = [];
+            foreach ($salidasProyecto as $sd) {
+                if ($sd->cantidad_salida <= 0) continue;
+
+                $idDest = (int) ($sd->salida->id_tipoproyecto_transferencia ?? 0);
+                $nombreDest = $sd->salida->proyectoTransferencia->nombre ?? '—';
+
+                if (!isset($porProyecto[$idDest])) {
+                    $porProyecto[$idDest] = [
+                        'nombre' => $nombreDest,
+                        'items'  => [],
+                    ];
+                }
+
+                $material = $sd->entradaDetalle?->material;
+                $precio   = (float) ($sd->entradaDetalle?->precio ?? 0);
+                $idMat    = $material?->id ?? ('X' . md5($material?->nombre ?? ''));
+                $clave    = $idMat . '|' . number_format($precio, 4, '.', '');
+
+                if (!isset($porProyecto[$idDest]['items'][$clave])) {
+                    $porProyecto[$idDest]['items'][$clave] = [
+                        'codigo'     => $material?->objetoEspecifico?->codigo ?? '—',
+                        'nombre_obj' => $material?->objetoEspecifico?->nombre ?? '',
+                        'nombre'     => $material?->nombre ?? $sd->entradaDetalle?->nombre ?? '—',
+                        'medida'     => $material?->unidadMedida?->nombre ?? '—',
+                        'precio'     => $precio,
+                        'cantidad'   => 0,
+                        'fecha'      => date('d-m-Y', strtotime($sd->salida->fecha)),
+                    ];
+                }
+                $porProyecto[$idDest]['items'][$clave]['cantidad'] += $sd->cantidad_salida;
+            }
+
+            foreach ($porProyecto as $grupo) {
+
+                // Ordenar items por código objeto específico
+                uasort($grupo['items'], function ($a, $b) {
+                    return strcmp($a['codigo'], $b['codigo']);
+                });
+
+                $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:10px;'>
+<tr>
+    <td style='font-size:12px; padding:4px 6px;
+               border:0.8px solid #000; background:#f2f4f8;'>
+        <span style='font-weight:bold;'>Proyecto destino:</span> {$grupo['nombre']}
+    </td>
+</tr>
+</table>";
+
+                $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:10px;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:10%;'>Fecha Salida</th>
+        <th style='{$thStyle} width:10%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:36%;'>Material</th>
+        <th style='{$thStyle} width:10%;'>Medida</th>
+        <th style='{$thStyle} width:10%;'>Cantidad</th>
+        <th style='{$thStyle} width:12%;'>Precio Unit.</th>
+        <th style='{$thStyle} width:12%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+                $subtotal       = 0;
+                $codigoActual   = null;
+                $cantGrupo      = 0;
+                $montoGrupo     = 0;
+                $nombreObjGrupo = '';
+
+                foreach ($grupo['items'] as $it) {
+                    $totalLinea     = $it['cantidad'] * $it['precio'];
+                    $subtotal       += $totalLinea;
+                    $granTotalProy  += $totalLinea;
+
+                    // Acumular en el consolidado global
+                    $acumularConsolidado($it['codigo'], $it['nombre_obj'], $it['cantidad'], $totalLinea);
+
+                    // Cierre del grupo anterior si cambió el código
+                    if ($codigoActual !== null && $it['codigo'] !== $codigoActual) {
+                        $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 0, '#e8eef7');
+                        $cantGrupo  = 0;
+                        $montoGrupo = 0;
+                    }
+
+                    $codigoActual    = $it['codigo'];
+                    $nombreObjGrupo  = $it['nombre_obj'];
+                    $cantGrupo      += $it['cantidad'];
+                    $montoGrupo     += $totalLinea;
+
+                    $tabla .= "
+    <tr>
+        <td style='{$tdC}'>{$it['fecha']}</td>
+        <td style='{$tdC}'>" . e($it['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($it['nombre']) . "</td>
+        <td style='{$tdC}'>" . e($it['medida']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>" . number_format($it['cantidad']) . "</td>
+        <td style='{$tdR}'>$ " . number_format($it['precio'], 4) . "</td>
+        <td style='{$tdR}'>$ " . number_format($totalLinea, 4) . "</td>
+    </tr>";
+                }
+
+                // Cierre del último grupo de obj. específico
+                if ($codigoActual !== null) {
+                    $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 0, '#e8eef7');
+                }
+
+                $tabla .= "
+    <tr>
+        <td colspan='6' style='font-weight:bold; font-size:11px; text-align:right;
+                                border:0.8px solid #000; padding:5px; background:#d4edda;'>
+            Subtotal proyecto destino:
+        </td>
+        <td style='font-weight:bold; font-size:11px; text-align:right;
+                    border:0.8px solid #000; padding:5px; background:#d4edda;'>
+            $ " . number_format($subtotal, 4) . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+            }
+
+            $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:6px;'>
+<tr>
+    <td style='font-weight:bold; font-size:12px; text-align:right;
+               border:0.8px solid #1a5c3a; padding:5px; background:#c3e6cb;'>
+        TOTAL SECCIÓN A (Transferencias a proyecto):
+    </td>
+    <td style='font-weight:bold; font-size:12px; width:14%; text-align:right;
+               border:0.8px solid #1a5c3a; padding:5px; background:#c3e6cb;'>
+        $ " . number_format($granTotalProy, 4) . "
+    </td>
+</tr>
+</table>";
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN B — SALIDAS GENERALES
+        // ══════════════════════════════════════════════════════════════════════
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-top:16px; margin-bottom:4px;'>
+<tr>
+    <td style='font-size:13px; padding:6px 8px; font-weight:bold;
+               border:0.8px solid #7a4f1a; background:#ffe5cc; color:#7a4f1a;'>
+        SECCIÓN B — SALIDAS GENERALES (Mantenimiento de Instalaciones Municipales)
+    </td>
+</tr>
+</table>";
+
+        if ($salidasGeneral->isEmpty()) {
+            $tabla .= "<p style='font-size:11px; color:#888; padding:6px 0;'>
+            Sin movimientos en este rango.
+        </p>";
+        } else {
+            $itemsGral = [];
+            foreach ($salidasGeneral as $sd) {
+                if ($sd->cantidad_salida <= 0) continue;
+
+                $material = $sd->entradaDetalle?->material;
+                $precio   = (float) ($sd->entradaDetalle?->precio ?? 0);
+                $idMat    = $material?->id ?? ('X' . md5($material?->nombre ?? ''));
+                $clave    = $idMat . '|' . number_format($precio, 4, '.', '');
+
+                if (!isset($itemsGral[$clave])) {
+                    $itemsGral[$clave] = [
+                        'codigo'     => $material?->objetoEspecifico?->codigo ?? '—',
+                        'nombre_obj' => $material?->objetoEspecifico?->nombre ?? '',
+                        'nombre'     => $material?->nombre ?? $sd->entradaDetalle?->nombre ?? '—',
+                        'medida'     => $material?->unidadMedida?->nombre ?? '—',
+                        'precio'     => $precio,
+                        'cantidad'   => 0,
+                        'fecha'      => date('d-m-Y', strtotime($sd->salida->fecha)),
+                    ];
+                }
+                $itemsGral[$clave]['cantidad'] += $sd->cantidad_salida;
+            }
+
+            // Ordenar por código objeto específico
+            uasort($itemsGral, function ($a, $b) {
+                return strcmp($a['codigo'], $b['codigo']);
+            });
+
+            $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:10px;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:10%;'>Fecha Salida</th>
+        <th style='{$thStyle} width:10%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:36%;'>Material</th>
+        <th style='{$thStyle} width:10%;'>Medida</th>
+        <th style='{$thStyle} width:10%;'>Cantidad</th>
+        <th style='{$thStyle} width:12%;'>Precio Unit.</th>
+        <th style='{$thStyle} width:12%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+            $codigoActual = null;
+            $cantGrupo    = 0;
+            $montoGrupo   = 0;
+
+            foreach ($itemsGral as $it) {
+                $totalLinea     = $it['cantidad'] * $it['precio'];
+                $granTotalGral  += $totalLinea;
+
+                // Acumular en el consolidado global
+                $acumularConsolidado($it['codigo'], $it['nombre_obj'], $it['cantidad'], $totalLinea);
+
+                // Cierre del grupo anterior si cambió el código
+                if ($codigoActual !== null && $it['codigo'] !== $codigoActual) {
+                    $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 0, '#ffeed9');
+                    $cantGrupo  = 0;
+                    $montoGrupo = 0;
+                }
+
+                $codigoActual = $it['codigo'];
+                $cantGrupo   += $it['cantidad'];
+                $montoGrupo  += $totalLinea;
+
+                $tabla .= "
+    <tr>
+        <td style='{$tdC}'>{$it['fecha']}</td>
+        <td style='{$tdC}'>" . e($it['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($it['nombre']) . "</td>
+        <td style='{$tdC}'>" . e($it['medida']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>" . number_format($it['cantidad']) . "</td>
+        <td style='{$tdR}'>$ " . number_format($it['precio'], 4) . "</td>
+        <td style='{$tdR}'>$ " . number_format($totalLinea, 4) . "</td>
+    </tr>";
+            }
+
+            // Cierre del último grupo
+            if ($codigoActual !== null) {
+                $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 0, '#ffeed9');
+            }
+
+            $tabla .= "
+    <tr>
+        <td colspan='6' style='font-weight:bold; font-size:12px; text-align:right;
+                                border:0.8px solid #7a4f1a; padding:5px; background:#ffe5cc;'>
+            TOTAL SECCIÓN B (Salidas Generales):
+        </td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                    border:0.8px solid #7a4f1a; padding:5px; background:#ffe5cc;'>
+            $ " . number_format($granTotalGral, 4) . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // SECCIÓN C — RESERVAS
+        // ══════════════════════════════════════════════════════════════════════
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse; margin-top:16px; margin-bottom:4px;'>
+<tr>
+    <td style='font-size:13px; padding:6px 8px; font-weight:bold;
+               border:0.8px solid #b8860b; background:#fff3cd; color:#856404;'>
+        SECCIÓN C — RESERVAS DE MATERIALES
+    </td>
+</tr>
+</table>";
+
+        if ($reservas->isEmpty()) {
+            $tabla .= "<p style='font-size:11px; color:#888; padding:6px 0;'>
+            Sin reservas en este rango.
+        </p>";
+        } else {
+
+            // Pre-procesar reservas para ordenarlas por código de obj. específico
+            $reservasProc = [];
+            foreach ($reservas as $r) {
+                $entDet = $detallesReservas->get($r->id_entrada_detalle);
+                if (!$entDet) continue;
+
+                $material = $entDet->material;
+                $reservasProc[] = [
+                    'fecha_reserva'   => $r->fecha_reserva,
+                    'fecha_despacho'  => $r->fecha_despacho,
+                    'despachado'      => $r->despachado,
+                    'tipo_destino'    => $r->tipo_destino,
+                    'id_tipoproy_dst' => $r->id_tipoproyecto_destino,
+                    'codigo'          => $material?->objetoEspecifico?->codigo ?? '—',
+                    'nombre_obj'      => $material?->objetoEspecifico?->nombre ?? '',
+                    'nombre'          => $material?->nombre ?? $entDet->nombre ?? '—',
+                    'medida'          => $material?->unidadMedida?->nombre ?? '—',
+                    'precio'          => (float) ($entDet->precio ?? 0),
+                    'cantidad'        => (int) $r->cantidad,
+                ];
+            }
+
+            // Ordenar por código obj. específico, luego por fecha
+            usort($reservasProc, function ($a, $b) {
+                $cmp = strcmp($a['codigo'], $b['codigo']);
+                return $cmp !== 0 ? $cmp : strcmp($a['fecha_reserva'], $b['fecha_reserva']);
+            });
+
+            $tabla .= "
+<p style='font-size:10px; color:#555; margin:0 0 4px;'>
+    Solo suman las reservas pendientes. Las despachadas ya están contadas en las secciones A o B,
+    y las liberadas no salieron de bodega.
+</p>
+<table width='100%' style='border-collapse:collapse; margin-bottom:10px;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:9%;'>Fecha<br>Reserva</th>
+        <th style='{$thStyle} width:9%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:25%;'>Material</th>
+        <th style='{$thStyle} width:8%;'>Medida</th>
+        <th style='{$thStyle} width:8%;'>Cantidad</th>
+        <th style='{$thStyle} width:10%;'>Precio Unit.</th>
+        <th style='{$thStyle} width:11%;'>Total ($)</th>
+        <th style='{$thStyle} width:20%;'>Estado / Destino</th>
+    </tr>
+</thead>
+<tbody>";
+
+            $codigoActual = null;
+            $cantGrupo    = 0;
+            $montoGrupo   = 0;
+
+            foreach ($reservasProc as $r) {
+
+                $cantidad = $r['cantidad'];
+                $precio   = $r['precio'];
+                $total    = $cantidad * $precio;
+
+                // Solo suman las pendientes: las despachadas ya se cuentan en las
+                // secciones A o B, y las liberadas nunca salieron de bodega
+                $suma = !$r['despachado'];
+
+                if ($suma) {
+                    $granTotalReserva += $total;
+                    $acumularConsolidado($r['codigo'], $r['nombre_obj'], $cantidad, $total);
+                }
+
+                // Cambio de objeto específico → subtotal del anterior
+                if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                    // Subtotal de reservas usa colspan=4 para label + 1 cant + 1 vacío + 1 total + 1 extra (estado)
+                    $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 1, '#fff8e1');
+                    $cantGrupo  = 0;
+                    $montoGrupo = 0;
+                }
+
+                $codigoActual = $r['codigo'];
+                if ($suma) {
+                    $cantGrupo  += $cantidad;
+                    $montoGrupo += $total;
+                }
+                $gris = $suma ? '' : ' color:#999;';
+
+                $fechaReserva = date('d-m-Y', strtotime($r['fecha_reserva']));
+
+                // Determinar estado / destino
+                if (!$r['despachado']) {
+                    $estado     = "PENDIENTE";
+                    $estadoBg   = '#fff3cd';
+                    $estadoFg   = '#856404';
+                    $estadoExtra = '';
+                } else {
+                    $tipoDest = $r['tipo_destino'] ?? '';
+                    $fechaDesp = $r['fecha_despacho'] ? date('d-m-Y', strtotime($r['fecha_despacho'])) : '';
+
+                    if ($tipoDest === 'proyecto') {
+                        $nombreDest = TipoProyecto::find($r['id_tipoproy_dst'])?->nombre ?? '—';
+                        $estado     = "DESPACHADA → " . $nombreDest;
+                        $estadoBg   = '#d4edda';
+                        $estadoFg   = '#155724';
+                        $estadoExtra = "<br><small>Despachada: $fechaDesp</small>";
+                    } elseif ($tipoDest === 'general') {
+                        $estado     = "DESPACHADA (Gral.)";
+                        $estadoBg   = '#ffe5cc';
+                        $estadoFg   = '#7a4f1a';
+                        $estadoExtra = "<br><small>Despachada: $fechaDesp</small>";
+                    } elseif ($tipoDest === 'liberada') {
+                        $estado     = "LIBERADA";
+                        $estadoBg   = '#f8d7da';
+                        $estadoFg   = '#721c24';
+                        $estadoExtra = "<br><small>Liberada: $fechaDesp</small>";
+                    } else {
+                        $estado     = "DESPACHADA";
+                        $estadoBg   = '#e2e3e5';
+                        $estadoFg   = '#383d41';
+                        $estadoExtra = '';
+                    }
+                }
+
+                $tabla .= "
+    <tr>
+        <td style='{$tdC}'>{$fechaReserva}</td>
+        <td style='{$tdC}'>" . e($r['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+        <td style='{$tdC}'>" . e($r['medida']) . "</td>
+        <td style='{$tdC} font-weight:bold;{$gris}'>" . number_format($cantidad) . "</td>
+        <td style='{$tdR}{$gris}'>$ " . number_format($precio, 4) . "</td>
+        <td style='{$tdR}{$gris}'>$ " . number_format($total, 4) . "</td>
+        <td style='{$tdStyle} text-align:center; font-weight:bold;
+                  background:{$estadoBg}; color:{$estadoFg};'>
+            {$estado}{$estadoExtra}
+        </td>
+    </tr>";
+            }
+
+            // Cierre del último grupo
+            if ($codigoActual !== null) {
+                $tabla .= $filaSubtotalObjEsp($codigoActual, $cantGrupo, $montoGrupo, 4, 1, '#fff8e1');
+            }
+
+            $tabla .= "
+    <tr>
+        <td colspan='6' style='font-weight:bold; font-size:12px; text-align:right;
+                                border:0.8px solid #b8860b; padding:5px; background:#fff3cd;'>
+            TOTAL SECCIÓN C (Reservas pendientes):
+        </td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                    border:0.8px solid #b8860b; padding:5px; background:#fff3cd;'>
+            $ " . number_format($granTotalReserva, 4) . "
+        </td>
+        <td style='border:0.8px solid #b8860b; background:#fff3cd;'></td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // RESUMEN GLOBAL DE SECCIONES
+        // ══════════════════════════════════════════════════════════════════════
+        $granTotalGlobal = $granTotalProy + $granTotalGral + $granTotalReserva;
+
+        $tabla .= "
+<br>
+<table width='70%' style='border-collapse:collapse; margin-top:14px;'>
+<thead>
+    <tr>
+        <td colspan='2' style='{$thStyle} font-size:12px;'>
+            RESUMEN POR SECCIÓN
+        </td>
+    </tr>
+</thead>
+<tbody>
+    <tr>
+        <td style='{$tdStyle} background:#d4edda;'>Total Transferencias a Proyecto</td>
+        <td style='{$tdR} font-weight:bold; background:#d4edda;'>
+            $ " . number_format($granTotalProy, 4) . "
+        </td>
+    </tr>
+    <tr>
+        <td style='{$tdStyle} background:#ffe5cc;'>Total Salidas Generales</td>
+        <td style='{$tdR} font-weight:bold; background:#ffe5cc;'>
+            $ " . number_format($granTotalGral, 4) . "
+        </td>
+    </tr>
+    <tr>
+        <td style='{$tdStyle} background:#fff3cd;'>Total Reservas Pendientes</td>
+        <td style='{$tdR} font-weight:bold; background:#fff3cd;'>
+            $ " . number_format($granTotalReserva, 4) . "
+        </td>
+    </tr>
+    <tr>
+        <td style='{$tdStyle} background:#d9e1f2; font-weight:bold; font-size:12px;'>
+            TOTAL GENERAL
+        </td>
+        <td style='{$tdR} background:#d9e1f2; font-weight:bold; font-size:12px;'>
+            $ " . number_format($granTotalGlobal, 4) . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+
+        // ══════════════════════════════════════════════════════════════════════
+        // CONSOLIDADO POR OBJETO ESPECÍFICO (cruzando las 3 secciones)
+        // ══════════════════════════════════════════════════════════════════════
+        if (!empty($consolidadoObjEsp)) {
+
+            ksort($consolidadoObjEsp); // ordenar alfabéticamente por código
+
+            $tabla .= "
+<br>
+<table width='100%' style='border-collapse:collapse; margin-top:14px;'>
+<thead>
+    <tr>
+        <td colspan='4' style='{$thStyle} font-size:12px;'>
+            CONSOLIDADO POR OBJETO ESPECÍFICO (Secciones A + B + C)
+        </td>
+    </tr>
+    <tr>
+        <th style='{$thStyle} width:15%;'>Código</th>
+        <th style='{$thStyle} width:50%;'>Nombre</th>
+        <th style='{$thStyle} width:15%;'>Cant. Total</th>
+        <th style='{$thStyle} width:20%;'>Total ($)</th>
+    </tr>
+</thead>
+<tbody>";
+
+            $totalConsolidado = 0;
+            foreach ($consolidadoObjEsp as $obj) {
+                $totalConsolidado += $obj['total'];
+                $tabla .= "
+    <tr>
+        <td style='{$tdC} font-weight:bold;'>" . e($obj['codigo']) . "</td>
+        <td style='{$tdStyle}'>" . e($obj['nombre_obj']) . "</td>
+        <td style='{$tdC} font-weight:bold;'>" . number_format($obj['cantidad'], 2, '.', ',') . "</td>
+        <td style='{$tdR}'>$ " . number_format($obj['total'], 4) . "</td>
+    </tr>";
+            }
+
+            $tabla .= "
+    <tr>
+        <td colspan='3' style='font-weight:bold; font-size:12px; text-align:right;
+                                border:0.8px solid #000; padding:6px; background:#d9e1f2;'>
+            TOTAL CONSOLIDADO:
+        </td>
+        <td style='font-weight:bold; font-size:12px; text-align:right;
+                    border:0.8px solid #000; padding:6px; background:#d9e1f2;'>
+            $ " . number_format($totalConsolidado, 4) . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('destino');
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function vistaReporteSobranteProyectoCerrado()
+    {
+        // Solo los que tienen registro de cierre: una transferencia recibida no es un cierre
+        $sobrantes = DB::table('transferencia as t')
+            ->leftJoin('transferencia_detalle as td', 'td.id_transferencia', '=', 't.id')
+            ->leftJoin('entradas_detalle as ed', 'ed.id', '=', 'td.id_entrada_detalle')
+            ->where('t.tipo_salida', 'snapshot')
+            ->groupBy('t.id_tipoproyecto')
+            ->selectRaw('t.id_tipoproyecto, COUNT(DISTINCT ed.id_material) as materiales, COALESCE(SUM(td.cantidad_sobrante * td.precio), 0) as total');
+
+        $proyectosCerrados = TipoProyecto::joinSub($sobrantes, 's', 's.id_tipoproyecto', '=', 'tipoproyecto.id')
+            ->where('transferido', 1)
+            ->orderBy('nombre')
+            ->get(['tipoproyecto.*', 's.materiales', 's.total']);
+        $departamentos = Departamentos::orderBy('nombre')->get();
+
+        return view('backend.reportes.vistareporteproyectocerrado', compact('proyectosCerrados', 'departamentos'));
+    }
+
+    public function vistaPDFReporteSobranteProyectoCerrado(Request $request)
+    {
+        $idproy        = $request->input('idproy');
+        $noproyecto    = $request->input('noproyecto', '');
+        $acuerdo       = $request->input('acuerdo', '');
+        $iddepto       = $request->input('iddepto', 0);
+        $jefe          = $request->input('jefe', '');
+        $justificacion = $request->input('justificacion', '');
+        $observaciones = $request->input('observaciones', '');
+
+        $proyecto         = TipoProyecto::find($idproy);
+        $departamento     = Departamentos::find($iddepto);
+        $logoalcaldia     = 'images/logo.png';
+        $fechaHoy         = Carbon::now('America/El_Salvador')->format('d/m/Y');
+
+        // ── Obtener transferencia (cierre del proyecto) ───────────────────
+        $transferencia = Transferencia::where('id_tipoproyecto', $idproy)
+            ->where('tipo_salida', 'snapshot')
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if (!$transferencia) {
+            $mpdf = new \Mpdf\Mpdf([
+                'tempDir'     => sys_get_temp_dir(),
+                'format'      => 'LETTER',
+                'orientation' => 'L',
+            ]);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:red; padding:20px;'>
+        Este proyecto no tiene registro de cierre generado.</p>",
+                \Mpdf\HTMLParserMode::HTML_BODY
+            );
+            $mpdf->Output();
+            return;
+        }
+
+        // ── Obtener detalles del snapshot de cierre ───────────────────────
+        $detalles = TransferenciaDetalle::where('id_transferencia', $transferencia->id)
+            ->with('entradaDetalle.material.unidadMedida', 'entradaDetalle.material.objetoEspecifico')
+            ->get();
+
+        if ($detalles->isEmpty()) {
+            $mpdf = new \Mpdf\Mpdf([
+                'tempDir'     => sys_get_temp_dir(),
+                'format'      => 'LETTER',
+                'orientation' => 'L',
+            ]);
+            $mpdf->WriteHTML("<p style='font-family:Arial; font-size:14px; color:#888; padding:20px;'>
+        No hay materiales sobrantes registrados para este proyecto.</p>",
+                \Mpdf\HTMLParserMode::HTML_BODY
+            );
+            $mpdf->Output();
+            return;
+        }
+
+        // ── Agrupar por código objeto específico ──────────────────────────
+        // Dentro de cada código, se unen las filas que tengan el mismo
+        // material y el mismo precio unitario (clave: id_material|precio).
+        $porCodigo = [];
+        $granTotal = 0;
+
+        foreach ($detalles as $det) {
+            $codigo     = $det->entradaDetalle?->material?->objetoEspecifico?->codigo ?? 'SIN-CODIGO';
+            $nombre     = $det->entradaDetalle?->material?->nombre ?? $det->nombre_material ?? '—';
+            $medida     = $det->entradaDetalle?->material?->unidadMedida?->nombre ?? '—';
+            $idMaterial = $det->entradaDetalle?->material?->id ?? ('X' . md5($nombre));
+            $cantidad   = (float) $det->cantidad_sobrante;
+            $precio     = (float) $det->precio;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                    'subtotal'   => 0,
+                ];
+            }
+
+            // Clave de unión: mismo material + mismo precio unitario.
+            // El precio se normaliza a 4 decimales (igual que en la BD).
+            $clave = $idMaterial . '|' . number_format($precio, 4, '.', '');
+
+            if (!isset($porCodigo[$codigo]['materiales'][$clave])) {
+                $porCodigo[$codigo]['materiales'][$clave] = [
+                    'nombre'   => $nombre,
+                    'medida'   => $medida,
+                    'cantidad' => 0,
+                    'precio'   => $precio,
+                    'subtotal' => 0,
+                ];
+            }
+
+            // Acumular cantidad y subtotal en la fila unificada
+            $porCodigo[$codigo]['materiales'][$clave]['cantidad'] += $cantidad;
+
+            $subtotalFila = $porCodigo[$codigo]['materiales'][$clave]['cantidad'] * $precio;
+            $porCodigo[$codigo]['materiales'][$clave]['subtotal'] = $subtotalFila;
+        }
+
+        // Recalcular subtotales por código y gran total a partir de las filas unificadas
+        foreach ($porCodigo as $codigo => &$grupo) {
+            $grupo['subtotal'] = 0;
+            foreach ($grupo['materiales'] as $mat) {
+                $grupo['subtotal'] += $mat['subtotal'];
+            }
+            $granTotal += $grupo['subtotal'];
+        }
+        unset($grupo);
+
+        // ── Inicializar mPDF ──────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('GEAD-001-INFO');
+        $mpdf->showImageErrors = false;
+
+        if (file_exists(public_path('css/cssbodega.css'))) {
+            $stylesheet = file_get_contents(public_path('css/cssbodega.css'));
+            $mpdf->WriteHTML($stylesheet, \Mpdf\HTMLParserMode::HEADER_CSS);
+        }
+
+        // ── Estilos inline reutilizables ──────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+            padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+        $tdL     = $tdStyle . " text-align:left;";
+
+        // ── Encabezado ────────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c;
+                               font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            INFORME DE INVENTARIO FÍSICO<br>DE MATERIALES SOBRANTES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000;
+                                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Código:</strong>
+                    </td>
+                    <td width='60%' style='border-bottom:0.8px solid #000;
+                                           padding:4px 6px; text-align:center;'>
+                        GEAD-001-INFO
+                    </td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000;
+                               border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Versión:</strong>
+                    </td>
+                    <td style='border-bottom:0.8px solid #000;
+                               padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Fecha de vigencia:</strong>
+                    </td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>";
+
+        // ── Fecha ─────────────────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:6px;'>
+    <tr>
+        <td style='width:70%;'></td>
+        <td style='width:15%; border:0.8px solid #000; padding:5px 8px;
+                   font-weight:bold; font-size:11px; text-align:center;'>FECHA</td>
+        <td style='width:15%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; text-align:center;'>{$fechaHoy}</td>
+    </tr>
+</table>";
+
+        // ── Datos del proyecto ────────────────────────────────────────────
+        $campos = [
+            'No. DE PROYECTO'                        => e($noproyecto)    ?: '',
+            'NOMBRE DEL PROYECTO'                    => e($proyecto->nombre ?? ''),
+            'ACUERDO DE APROBACIÓN DEL PROYECTO'     => e($acuerdo)       ?: '',
+            'UNIDAD SOLICITANTE'                     => e($departamento->nombre ?? ''),
+            'JEFE O ENCARGADO DE UNIDAD SOLICITANTE' => e($jefe)          ?: '',
+            'JUSTIFICACIÓN DEL SOBRANTE'             => nl2br(e($justificacion)),
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:6px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+    <tr>
+        <td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            {$label}:
+        </td>
+        <td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            {$valor}
+        </td>
+    </tr>";
+        }
+        $html .= "</table><br>";
+
+        // ── Texto declaración ─────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:10px;'>
+    <tr>
+        <td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+                   text-align:justify; line-height:1.6;'>
+            POR MEDIO DEL PRESENTE LOS SUSCRITOS RESPONSABLES DE LA EJECUCIÓN Y SUPERVISIÓN DEL PROYECTO,
+            DECLARAMOS BAJO FE DE JURAMENTO QUE EL INVENTARIO FÍSICO DETALLADO HA SIDO VERIFICADO Y
+            CONFRONTADO CON LOS REGISTROS Y LA LIQUIDACIÓN FINAL DEL PROYECTO. CERTIFICAMOS QUE LAS
+            CANTIDADES AQUÍ EXPRESADAS SON LAS SOBRANTES REALES DEL PROYECTO Y QUE LA VALORACIÓN MONETARIA
+            SE HA DETERMINADO CON BASE EN LAS ORDENES DE COMPRA Y/O CONTRATOS. AUTORIZAMOS EL USO DE ESTE
+            DOCUMENTO COMO SOPORTE PARA EL INGRESO DE ESTOS MATERIALES SOBRANTES A LA BODEGA DE PROYECTOS
+            O A LA QUE DESIGNE EL CONCEJO MUNICIPAL Y SU CORRESPONDIENTES REGISTROS CONTABLES.
+        </td>
+    </tr>
+</table>";
+
+        // ── Tabla de materiales agrupados por código ──────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+            <th style='{$thStyle} width:38%;'>DESCRIPCIÓN</th>
+            <th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+            <th style='{$thStyle} width:10%;'>CANTIDAD</th>
+            <th style='{$thStyle} width:12%;'>PRECIO UNITARIO</th>
+            <th style='{$thStyle} width:13%;'>SUBTOTAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i = 1;
+        foreach ($porCodigo as $grupo) {
+            foreach ($grupo['materiales'] as $mat) {
+                $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+            <td style='{$tdL}'>" . e($mat['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+            <td style='{$tdC} font-weight:bold;'>" . number_format($mat['cantidad']) . "</td>
+            <td style='{$tdR}'>$ " . number_format($mat['precio'], 4) . "</td>
+            <td style='{$tdR}'>$ " . number_format($mat['subtotal'], 4) . "</td>
+        </tr>";
+                $i++;
+            }
+
+            // Subtotal por código
+            $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+                SUBTOTAL [" . e($grupo['codigo']) . "]
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px 4px; background:#f2f4f8;'>
+                $ " . number_format($grupo['subtotal'], 4) . "
+            </td>
+        </tr>";
+        }
+
+        // Total general
+        $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:12px; text-align:center;
+                                    border:0.8px solid #000; padding:6px 4px; background:#d9e1f2;'>
+                TOTAL GENERAL
+            </td>
+            <td style='font-weight:bold; font-size:12px; text-align:right;
+                        border:0.8px solid #000; padding:6px 4px; background:#d9e1f2;'>
+                $ " . number_format($granTotal, 4) . "
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        $firmas = Firmas::configuracion('cerrado');
+        // ── Observaciones ─────────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:11px;
+              margin-top:" . $firmas['medidas']['observaciones'] . "px;'>
+    <tr style='background:#f2f4f8;'>
+        <td style='font-weight:bold; font-size:12px;'>Observaciones:</td>
+    </tr>
+    <tr>
+        <td style='height:50px; font-size:11px; vertical-align:top;'>
+            " . nl2br(e($observaciones)) . "
+        </td>
+    </tr>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('cerrado', null, $firmas);
+
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+
+    public function formSolicitudPreview(Request $request)
+    {
+        $logoalcaldia       = 'images/logo.png';
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+        $fechaFormat        = Carbon::parse($request->fecha)->format('d/m/Y');
+
+        $numero          = $request->numero          ?? '';
+        $noproyecto      = $request->noproyecto      ?? '';
+        $nombreOrigen    = $request->nombre_origen   ?? '';
+        $nombreProyecto  = $request->nombre_proyecto ?? '';
+        $proyectoDestino = $request->proyecto_destino ?? '';
+        $acuerdo         = $request->acuerdo         ?? '';
+        $depto           = $request->depto           ?? '';
+        $jefe            = $request->jefe            ?? '';
+        $justificacion   = $request->justificacion   ?? '';
+        $observaciones   = $request->observaciones   ?? '';
+        $tipodestino     = $request->tipo_destino    ?? '';
+        $materiales      = json_decode($request->materiales, true) ?? [];
+
+        // ── Obtener datos de BD por id_entrada_detalle ────────────────
+        $rows = [];
+
+        foreach ($materiales as $mat) {
+            $idEntDet = $mat['id_entrada_detalle'] ?? null;
+            $codigo   = '—';
+            $medida   = '—';
+            $precio   = 0;
+
+            if ($idEntDet) {
+                $entDet = EntradasDetalle::with([
+                    'material.unidadMedida',
+                    'material.objetoEspecifico',
+                ])->find($idEntDet);
+
+                if ($entDet) {
+                    $codigo = $entDet->material?->objetoEspecifico?->codigo
+                        ?? $entDet->codigo
+                        ?? '—';
+                    $medida = $entDet->material?->unidadMedida?->nombre ?? '—';
+                    $precio = $entDet->precio ?? 0;
+                }
+            }
+
+            $cantidad = (int) ($mat['cantidad'] ?? 0);
+            $subtotal = $cantidad * $precio;
+
+            $rows[] = [
+                'codigo'   => $codigo,
+                'nombre'   => $mat['nombre'] ?? '—',
+                'medida'   => $medida,
+                'cantidad' => $cantidad,
+                'precio'   => $precio,
+                'subtotal' => $subtotal,
+            ];
+        }
+
+        // ── Ordenar por código de objeto específico ───────────────────
+        usort($rows, fn($a, $b) => strcmp($a['codigo'], $b['codigo']));
+
+        $granTotal = array_sum(array_column($rows, 'subtotal'));
+
+        // ── Estilos ───────────────────────────────────────────────────
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000; padding:4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $subStyle = "font-weight:bold; font-size:10px; text-align:right; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+        $subLabel = "font-weight:bold; font-size:10px; text-align:center; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+
+        // ── Encabezado ────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:35%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:65%; text-align:left; color:#104e8c;
+                                font-size:12px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:13px; font-weight:bold;'>
+            FORMULARIO DE SOLICITUD DE MATERIALES SOBRANTES<br>
+            PARA PROYECTO DE INVERSIÓN PÚBLICA<br>
+            POR IMPREVISTOS MENORES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000;
+                                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Código:</strong>
+                    </td>
+                    <td width='60%' style='border-bottom:0.8px solid #000;
+                                           padding:4px 6px; text-align:center;'>
+                        GEAD-002-FORM
+                    </td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000;
+                               border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Versión:</strong>
+                    </td>
+                    <td style='border-bottom:0.8px solid #000;
+                               padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Fecha de vigencia:</strong>
+                    </td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>";
+
+        // ── No. Solicitud y Fecha ─────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:6px;'>
+    <tr>
+        <td style='width:20%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            NO. DE SOLICITUD:
+        </td>
+        <td style='width:44%; border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($numero) . "
+        </td>
+        <td style='width:5%; border:none;'></td>
+        <td style='width:13%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; font-weight:bold; text-align:center; background:#f5f5f5;'>
+            FECHA:
+        </td>
+        <td style='width:18%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; text-align:center;'>
+            {$fechaFormat}
+        </td>
+    </tr>
+</table>";
+
+        // ── Campos del formulario ─────────────────────────────────────
+        $campos = [
+            'PROYECTO DE ORIGEN DE LOS MATERIALES'  => $nombreOrigen,
+            'No. DE PROYECTO'                        => $noproyecto,
+            'NOMBRE DEL PROYECTO'                    => $nombreProyecto,
+            'ACUERDO DE APROBACIÓN DEL PROYECTO'     => $acuerdo,
+            'JUSTIFICACIÓN DEL DESTINO'              => $justificacion,
+            'UNIDAD SOLICITANTE'                     => $depto,
+            'JEFE O ENCARGADO DE UNIDAD SOLICITANTE' => $jefe,
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:4px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+    <tr>
+        <td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            {$label}:
+        </td>
+        <td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($valor) . "
+        </td>
+    </tr>";
+        }
+        $html .= "</table>";
+
+        // ── Texto declaración ─────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:8px; margin-top:4px;'>
+    <tr>
+        <td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+                   text-align:justify; line-height:1.6;'>
+            POR MEDIO DEL PRESENTE DOCUMENTO, EL SUSCRITO DECLARA FORMALMENTE LA SOLICITUD Y
+            JUSTIFICACIÓN DE LOS MATERIALES SOBRANTES DETALLADOS A CONTINUACIÓN, LOS CUALES SE
+            REQUIEREN PARA LA CONTINUIDAD DE LA EJECUCIÓN DEL PROYECTO ESPECIFICADO EN LA PRESENTE
+            SOLICITUD, CUMPLIENDO CON LO ESTABLECIDO EN EL MANUAL DE PROCEDIMIENTOS PARA CONTROL DE
+            EXISTENCIAS DE MATERIALES SOBRANTES DE PROYECTOS, SE SOLICITA LA AUTORIZACIÓN PARA SU
+            DEBIDA ENTREGA Y SALIDA DE INVENTARIO DE BODEGA SEGÚN EL SIGUIENTE DETALLE:
+        </td>
+    </tr>
+</table>";
+
+        // ── Tabla materiales con subtotales por objeto específico ─────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+            <th style='{$thStyle} width:35%;'>DESCRIPCIÓN</th>
+            <th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+            <th style='{$thStyle} width:10%;'>CANTIDAD</th>
+            <th style='{$thStyle} width:13%;'>PRECIO UNITARIO</th>
+            <th style='{$thStyle} width:15%;'>SUBTOTAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i              = 1;
+        $codigoActual   = null;
+        $subtotalGrupo  = 0;
+
+        foreach ($rows as $index => $r) {
+
+            // ── Detectar cambio de grupo: emitir subtotal del grupo anterior ──
+            if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+                $subtotalGrupo = 0;
+            }
+
+            $codigoActual   = $r['codigo'];
+            $subtotalGrupo += $r['subtotal'];
+
+            $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdC}'>" . e($r['codigo']) . "</td>
+            <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($r['medida']) . "</td>
+            <td style='{$tdC} font-weight:bold;'>" . number_format($r['cantidad']) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['precio'], 4) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['subtotal'], 4) . "</td>
+        </tr>";
+            $i++;
+        }
+
+        // ── Subtotal del último grupo ─────────────────────────────────
+        if ($codigoActual !== null) {
+            $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+        }
+
+        // ── Total general ─────────────────────────────────────────────
+        $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                TOTAL GENERAL
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                $ " . number_format($granTotal, 4) . "
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        // ── Observaciones ─────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:11px;'>
+    <tr style='background:#f2f4f8;'>
+        <td style='font-weight:bold;'>OBSERVACIONES:</td>
+    </tr>
+    <tr>
+        <td style='height:40px; vertical-align:top;'>" . e($observaciones) . "</td>
+    </tr>
+</table>";
+
+
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form002');
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->shrink_tables_to_fit = 0; // clave: evita que mPDF achique tablas/texto en automático
+        $mpdf->SetTitle('GEAD-002-FORM');
+        $mpdf->showImageErrors = false;
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+    //******** END - formSolicitudPreview
+
+
+
+
+    public function form003SolicitudPreview(Request $request)
+    {
+        $logoalcaldia       = 'images/logo.png';
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+        $fechaFormat        = Carbon::parse($request->fecha)->format('d/m/Y');
+
+        $numero        = $request->numero        ?? '';
+        $nombreOrigen  = $request->nombre_origen ?? '';
+        $tipodestino   = $request->tipodestino   ?? '';
+        $justificacion = $request->justificacion ?? '';
+        $depto         = $request->depto         ?? '';
+        $nombreSolic   = $request->nombre        ?? '';
+        $cargoSolic    = $request->cargo         ?? '';
+        $observaciones = $request->observaciones ?? '';
+        $materiales    = json_decode($request->materiales, true) ?? [];
+
+        $firma1 = $request->firma1 ?? '';
+        $firma2 = $request->firma2 ?? '';
+        $firma3 = $request->firma3 ?? '';
+
+        $rows = [];
+
+        foreach ($materiales as $mat) {
+            $idEntDet = $mat['id_entrada_detalle'] ?? null;
+            $codigo   = '—';
+            $medida   = '—';
+            $precio   = 0;
+
+            if ($idEntDet) {
+                $entDet = EntradasDetalle::with([
+                    'material.unidadMedida',
+                    'material.objetoEspecifico',
+                ])->find($idEntDet);
+
+                if ($entDet) {
+                    $codigo = $entDet->material?->objetoEspecifico?->codigo
+                        ?? $entDet->codigo ?? '—';
+                    $medida = $entDet->material?->unidadMedida?->nombre ?? '—';
+                    $precio = $entDet->precio ?? 0;
+                }
+            }
+
+            $cantidad = (int) ($mat['cantidad'] ?? 0);
+            $subtotal = $cantidad * $precio;
+
+            $rows[] = [
+                'codigo'   => $codigo,
+                'nombre'   => $mat['nombre'] ?? '—',
+                'medida'   => $medida,
+                'cantidad' => $cantidad,
+                'precio'   => $precio,
+                'subtotal' => $subtotal,
+            ];
+        }
+
+        // ── Ordenar por código de objeto específico ───────────────────
+        usort($rows, fn($a, $b) => strcmp($a['codigo'], $b['codigo']));
+
+        $granTotal = array_sum(array_column($rows, 'subtotal'));
+
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000; padding:4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $subStyle = "font-weight:bold; font-size:10px; text-align:right; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+        $subLabel = "font-weight:bold; font-size:10px; text-align:center; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+
+        // ── Encabezado ────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:35%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:65%; text-align:left; color:#104e8c;
+                                font-size:12px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:13px; font-weight:bold;'>
+            FORMULARIO DE SOLICITUD DE MATERIALES SOBRANTES<br>
+            PARA MANTENIMIENTO DE INSTALACIONES MUNICIPALES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000;
+                                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Código:</strong>
+                    </td>
+                    <td width='60%' style='border-bottom:0.8px solid #000;
+                                           padding:4px 6px; text-align:center;'>
+                        GEAD-003-FORM
+                    </td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000;
+                               border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Versión:</strong>
+                    </td>
+                    <td style='border-bottom:0.8px solid #000;
+                               padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Fecha de vigencia:</strong>
+                    </td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>";
+
+        // ── No. Solicitud y Fecha ─────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:6px;'>
+    <tr>
+        <td style='width:20%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            NO. DE SOLICITUD:
+        </td>
+        <td style='width:44%; border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($numero) . "
+        </td>
+        <td style='width:5%; border:none;'></td>
+        <td style='width:13%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; font-weight:bold; text-align:center; background:#f5f5f5;'>
+            FECHA:
+        </td>
+        <td style='width:18%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; text-align:center;'>
+            {$fechaFormat}
+        </td>
+    </tr>
+</table>";
+
+        // ── Campos ────────────────────────────────────────────────────
+        $campos = [
+            'PROYECTO DE ORIGEN DE LOS MATERIALES' => $nombreOrigen,
+            'TIPO DE DESTINO / USO'                => $tipodestino,
+            'JUSTIFICACIÓN DEL DESTINO'            => $justificacion,
+            'UNIDAD SOLICITANTE'                   => $depto,
+            'NOMBRE DE SOLICITANTE'                => $nombreSolic,
+            'CARGO DE SOLICITANTE'                 => $cargoSolic,
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:4px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+        <tr>
+            <td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+                       font-size:11px; font-weight:bold; background:#f5f5f5;'>
+                {$label}:
+            </td>
+            <td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+                " . e($valor) . "
+            </td>
+        </tr>";
+        }
+        $html .= "</table>";
+
+        // ── Texto declaración ─────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:8px; margin-top:4px;'>
+    <tr>
+        <td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+                   text-align:justify; line-height:1.6;'>
+            POR MEDIO DEL PRESENTE DOCUMENTO, EL SUSCRITO DECLARA FORMALMENTE LA SOLICITUD Y
+            JUSTIFICACIÓN DE LOS MATERIALES SOBRANTES DETALLADOS A CONTINUACIÓN, LOS CUALES SE
+            REQUIEREN PARA LA EJECUCIÓN DEL MANTENIMIENTO DE INFRAESTRUCTURA DE LA MUNICIPALIDAD
+            ESPECIFICADO EN LA PRESENTE SOLICITUD, CUMPLIENDO CON LO ESTABLECIDO EN EL MANUAL DE
+            PROCEDIMIENTOS PARA CONTROL DE EXISTENCIAS DE MATERIALES SOBRANTES DE PROYECTOS,
+            SE SOLICITA LA AUTORIZACIÓN PARA SU DEBIDA ENTREGA Y SALIDA DE INVENTARIO DE BODEGA
+            SEGÚN EL SIGUIENTE DETALLE:
+        </td>
+    </tr>
+</table>";
+
+        // ── Tabla materiales con subtotales por objeto específico ─────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+            <th style='{$thStyle} width:35%;'>DESCRIPCIÓN</th>
+            <th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+            <th style='{$thStyle} width:10%;'>CANTIDAD</th>
+            <th style='{$thStyle} width:13%;'>PRECIO UNITARIO</th>
+            <th style='{$thStyle} width:15%;'>SUBTOTAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i             = 1;
+        $codigoActual  = null;
+        $subtotalGrupo = 0;
+
+        foreach ($rows as $r) {
+
+            // ── Detectar cambio de grupo: emitir subtotal del anterior ──
+            if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+                $subtotalGrupo = 0;
+            }
+
+            $codigoActual   = $r['codigo'];
+            $subtotalGrupo += $r['subtotal'];
+
+            $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdC}'>" . e($r['codigo']) . "</td>
+            <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($r['medida']) . "</td>
+            <td style='{$tdC} font-weight:bold;'>" . number_format($r['cantidad']) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['precio'], 4) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['subtotal'], 4) . "</td>
+        </tr>";
+            $i++;
+        }
+
+        // ── Subtotal del último grupo ─────────────────────────────────
+        if ($codigoActual !== null) {
+            $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+        }
+
+        // ── Total general ─────────────────────────────────────────────
+        $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                TOTAL GENERAL
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                $ " . number_format($granTotal, 4) . "
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        // ── Observaciones ─────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:11px;'>
+    <tr style='background:#f2f4f8;'>
+        <td style='font-weight:bold;'>OBSERVACIONES:</td>
+    </tr>
+    <tr>
+        <td style='height:40px; vertical-align:top;'>" . e($observaciones) . "</td>
+    </tr>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form003', [$firma1, $firma2, $firma3]);
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('GEAD-003-FORM');
+        $mpdf->showImageErrors = false;
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+    //********* END - form003SolicitudPreview
+
+
+
+
+    public function actaRecepcionPreview(Request $request)
+    {
+        $proyecto           = TipoProyecto::find($request->idproy);
+        $logoalcaldia       = 'images/logo.png';
+        $fechaFormat        = Carbon::parse($request->fecha)->format('d/m/Y');
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+
+        $numero        = $request->numero        ?? '';
+        $referencia    = $request->referencia    ?? '';
+        $depto         = $request->depto         ?? '';
+        $nombre        = $request->nombre        ?? '';
+        $cargo         = $request->cargo         ?? '';
+        $observaciones = $request->observaciones ?? '';
+        $tipodestino   = $request->tipodestino   ?? '';
+
+        $nombreFirma1  = $request->nombrefirma1  ?? '';
+        $nombreFirma2  = $request->nombrefirma2  ?? '';
+
+        $materiales = json_decode($request->materiales, true) ?? [];
+
+        $rows = [];
+        foreach ($materiales as $mat) {
+            $idEntDet = $mat['id_entrada_detalle'] ?? null;
+            $codigo   = '—';
+            $medida   = '—';
+            $precio   = 0;
+
+            if ($idEntDet) {
+                $entDet = EntradasDetalle::with([
+                    'material.unidadMedida',
+                    'material.objetoEspecifico',
+                ])->find($idEntDet);
+
+                if ($entDet) {
+                    $codigo = $entDet->material?->objetoEspecifico?->codigo
+                        ?? $entDet->codigo
+                        ?? '—';
+                    $medida = $entDet->material?->unidadMedida?->nombre ?? '—';
+                    $precio = $entDet->precio ?? 0;
+                }
+            }
+
+            $cantidad = (int) ($mat['cantidad'] ?? 0);
+            $subtotal = $cantidad * $precio;
+
+            $rows[] = [
+                'codigo'   => $codigo,
+                'nombre'   => $mat['nombre'] ?? '—',
+                'medida'   => $medida,
+                'cantidad' => $cantidad,
+                'precio'   => $precio,
+                'subtotal' => $subtotal,
+            ];
+        }
+
+        $html = $this->buildActaHTML(
+            $logoalcaldia,
+            $proyecto->nombre ?? '—',
+            $fechaFormat,
+            $numero,
+            $referencia,
+            $tipodestino,
+            $depto,
+            $nombre,
+            $cargo,
+            $observaciones,
+            $rows,
+            $informacionGeneral,
+            $nombreFirma1,
+            $nombreFirma2
+        );
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('GEAD-002-ACTA Preview');
+        $mpdf->showImageErrors = false;
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+    private function buildActaHTML(
+        $logo, $nombreProyecto, $fecha,
+        $numero, $referencia, $tipodestino,
+        $depto, $nombreSolic, $cargoSolic,
+        $observaciones, $rows, $informacionGeneral,
+        $nombreFirma1, $nombreFirma2
+    ) {
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000; padding:4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $subStyle = "font-weight:bold; font-size:10px; text-align:right; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+        $subLabel = "font-weight:bold; font-size:10px; text-align:center; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+
+        // ── Ordenar por código de objeto específico ───────────────────
+        usort($rows, fn($a, $b) => strcmp($a['codigo'], $b['codigo']));
+
+        $granTotal = array_sum(array_column($rows, 'subtotal'));
+
+        // ── Encabezado ────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:35%; text-align:left;'>
+                        <img src='{$logo}' style='height:38px'>
+                    </td>
+                    <td style='width:65%; text-align:left; color:#104e8c;
+                                font-size:12px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            ACTA DE RECEPCIÓN DE<br>MATERIALES SOBRANTES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000;
+                                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Código:</strong>
+                    </td>
+                    <td width='60%' style='border-bottom:0.8px solid #000;
+                                           padding:4px 6px; text-align:center;'>GEAD-002-ACTA</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000;
+                               border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Versión:</strong>
+                    </td>
+                    <td style='border-bottom:0.8px solid #000;
+                               padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Fecha de vigencia:</strong>
+                    </td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>";
+
+        // ── No. Acta y Fecha ──────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:6px;'>
+    <tr>
+        <td style='width:20%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            NO. DE ACTA DE RECEPCIÓN:
+        </td>
+        <td style='width:44%; border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($numero) . "
+        </td>
+        <td style='width:5%; border:none;'></td>
+        <td style='width:13%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; font-weight:bold; text-align:center; background:#f5f5f5;'>
+            FECHA:
+        </td>
+        <td style='width:18%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; text-align:center;'>
+            {$fecha}
+        </td>
+    </tr>
+</table>";
+
+        // ── Campos del acta ───────────────────────────────────────────
+        $campos = [
+            'PROYECTO DE ORIGEN DE LOS MATERIALES' => $nombreProyecto,
+            'REFERENCIA DE LA SOLICITUD'            => $referencia,
+            'TIPO DE DESTINO / USO'                 => $tipodestino,
+            'UNIDAD SOLICITANTE'                    => $depto,
+            'NOMBRE DE SOLICITANTE'                 => $nombreSolic,
+            'CARGO DE SOLICITANTE'                  => $cargoSolic,
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:4px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+    <tr>
+        <td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            {$label}:
+        </td>
+        <td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($valor) . "
+        </td>
+    </tr>";
+        }
+        $html .= "</table>";
+
+        // ── Texto declaración ─────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:8px; margin-top:4px;'>
+    <tr>
+        <td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+                   text-align:justify; line-height:1.6;'>
+            POR MEDIO DEL PRESENTE, EL RESPONSABLE DE LA BODEGA DE PROYECTOS O RESPONSABLE ASIGNADO
+            HACE ENTREGA FORMAL DE LOS MATERIALES DETALLADOS EN EL FORMULARIO DE SOLICITUD. POR SU PARTE,
+            EL RESPONSABLE QUE RECIBE DECLARA LA RECEPCIÓN CONFORME DE LOS MISMOS, ASUMIENDO LA CUSTODIA
+            Y RESPONSABILIDAD PARA SU USO EXCLUSIVO EN EL DESTINO ESPECIFICADO Y SE COMPROMETE A REALIZAR
+            LOS REGISTROS DE CONSUMO CORRESPONDIENTES.
+        </td>
+    </tr>
+</table>";
+
+        // ── Tabla materiales con subtotales por objeto específico ─────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+            <th style='{$thStyle} width:35%;'>DESCRIPCIÓN</th>
+            <th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+            <th style='{$thStyle} width:10%;'>CANTIDAD</th>
+            <th style='{$thStyle} width:13%;'>PRECIO UNITARIO</th>
+            <th style='{$thStyle} width:15%;'>SUBTOTAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i             = 1;
+        $codigoActual  = null;
+        $subtotalGrupo = 0;
+
+        foreach ($rows as $r) {
+
+            // ── Detectar cambio de grupo: emitir subtotal del anterior ──
+            if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+                $subtotalGrupo = 0;
+            }
+
+            $codigoActual   = $r['codigo'];
+            $subtotalGrupo += $r['subtotal'];
+
+            $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdC}'>" . e($r['codigo']) . "</td>
+            <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($r['medida']) . "</td>
+            <td style='{$tdC} font-weight:bold;'>" . number_format($r['cantidad']) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['precio'], 4) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['subtotal'], 4) . "</td>
+        </tr>";
+            $i++;
+        }
+
+        // ── Subtotal del último grupo ─────────────────────────────────
+        if ($codigoActual !== null) {
+            $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>
+                SUBTOTAL [" . e($codigoActual) . "]
+            </td>
+            <td style='{$subStyle}'>
+                $ " . number_format($subtotalGrupo, 4) . "
+            </td>
+        </tr>";
+        }
+
+        // ── Total general ─────────────────────────────────────────────
+        $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                TOTAL GENERAL
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                $ " . number_format($granTotal, 4) . "
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        // ── Observaciones ─────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:11px;'>
+    <tr style='background:#f2f4f8;'>
+        <td style='font-weight:bold;'>OBSERVACIONES:</td>
+    </tr>
+    <tr>
+        <td style='height:40px; vertical-align:top;'>" . e($observaciones) . "</td>
+    </tr>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('acta', [$nombreFirma1, $nombreFirma2]);
+
+        return $html;
+    }
+
+
+
+
+    public function form001ReservaPreview(Request $request)
+    {
+        $logoalcaldia       = 'images/logo.png';
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+        $fechaFormat        = Carbon::parse($request->fecha)->format('d/m/Y');
+
+        $numero         = $request->numero          ?? '';
+        $nombreOrigen   = $request->nombre_origen   ?? '';
+        $proyectoFormul = $request->proyecto_formul ?? '';
+        $justificacion  = $request->justificacion   ?? '';
+        $depto          = $request->depto           ?? '';
+        $nombreSolic    = $request->nombre          ?? '';
+        $cargoSolic     = $request->cargo           ?? '';
+        $observaciones  = $request->observaciones   ?? '';
+        $materiales     = json_decode($request->materiales, true) ?? [];
+
+        // ════════════════════════════════════════════════════════════════
+        // PASO 1 — Agrupar items iguales (mismo id_entrada_detalle + precio)
+        // ════════════════════════════════════════════════════════════════
+        $agrupado = [];
+        foreach ($materiales as $mat) {
+            $idEntDet = $mat['id_entrada_detalle'] ?? null;
+            if (!$idEntDet) continue;
+
+            $cantidad = (int) ($mat['cantidad'] ?? 0);
+            if ($cantidad <= 0) continue;
+
+            $entDet = EntradasDetalle::with([
+                'material.unidadMedida',
+                'material.objetoEspecifico',
+            ])->find($idEntDet);
+
+            if (!$entDet) continue;
+
+            $precio = (float) ($entDet->precio ?? 0);
+            $key    = $idEntDet . '|' . number_format($precio, 4, '.', '');
+
+            if (!isset($agrupado[$key])) {
+                $agrupado[$key] = [
+                    'id_entrada_detalle' => $idEntDet,
+                    'entDet'             => $entDet,
+                    'nombre'             => $mat['nombre'] ?? ($entDet->nombre ?? '—'),
+                    'precio'             => $precio,
+                    'cantidad'           => 0,
+                ];
+            }
+            $agrupado[$key]['cantidad'] += $cantidad;
+        }
+
+        // ════════════════════════════════════════════════════════════════
+        // PASO 2 — Validar stock disponible (salidas netas de reingresos)
+        // ════════════════════════════════════════════════════════════════
+        $errores = [];
+        foreach ($agrupado as $g) {
+            $idEntDet = $g['id_entrada_detalle'];
+            $entDet   = $g['entDet'];
+
+            $cantidadInicial = (int) $entDet->cantidad_inicial;
+
+            $totalSalidas = $this->salidasNetasEntradaDetalle((int) $idEntDet);
+
+            $totalReservas = (int) \DB::table('reservas')
+                ->where('id_entrada_detalle', $idEntDet)
+                ->where('despachado', false)
+                ->sum('cantidad');
+
+            $disponible = $cantidadInicial - $totalSalidas - $totalReservas;
+
+            if ($g['cantidad'] > $disponible) {
+                $errores[] = [
+                    'nombre'     => $g['nombre'],
+                    'solicitado' => $g['cantidad'],
+                    'disponible' => max(0, $disponible),
+                    'inicial'    => $cantidadInicial,
+                    'salidas'    => $totalSalidas,
+                    'reservas'   => $totalReservas,
+                ];
+            }
+        }
+
+        if (!empty($errores)) {
+            $this->renderErrorStockPdf($errores);
+            return;
+        }
+
+        // ════════════════════════════════════════════════════════════════
+        // PASO 3 — Construir filas ordenadas por objeto específico
+        // ════════════════════════════════════════════════════════════════
+        $rows = [];
+
+        foreach ($agrupado as $g) {
+            $entDet = $g['entDet'];
+
+            $codigoObjEspec = $entDet->material?->objetoEspecifico?->codigo ?? '—';
+            $nombreObjEspec = $entDet->material?->objetoEspecifico?->nombre ?? '';
+            $medida         = $entDet->material?->unidadMedida?->nombre ?? '—';
+            $subtotal       = $g['cantidad'] * $g['precio'];
+
+            $rows[] = [
+                'codigo'          => $codigoObjEspec,
+                'nombre_obj_spec' => $nombreObjEspec,
+                'nombre'          => $g['nombre'],
+                'medida'          => $medida,
+                'cantidad'        => $g['cantidad'],
+                'precio'          => $g['precio'],
+                'subtotal'        => $subtotal,
+            ];
+        }
+
+        usort($rows, fn($a, $b) => strcmp($a['codigo'], $b['codigo']));
+
+        $granTotal = array_sum(array_column($rows, 'subtotal'));
+
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000; padding:4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $subStyle = "font-weight:bold; font-size:10px; text-align:right; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+        $subLabel = "font-weight:bold; font-size:10px; text-align:center; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+
+        // ── Encabezado ────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+<tr>
+<td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+    <table width='100%'>
+        <tr>
+            <td style='width:35%; text-align:left;'>
+                <img src='{$logoalcaldia}' style='height:38px'>
+            </td>
+            <td style='width:65%; text-align:left; color:#104e8c;
+                        font-size:12px; font-weight:bold; line-height:1.3;'>
+                SANTA ANA NORTE<br>EL SALVADOR
+            </td>
+        </tr>
+    </table>
+</td>
+<td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+           padding:6px 8px; text-align:center; font-size:13px; font-weight:bold;'>
+    FORMULARIO DE RESERVA DE MATERIALES SOBRANTES<br>
+    PARA PROYECTO DE INVERSIÓN PÚBLICA
+</td>
+<td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+    <table width='100%' style='font-size:10px;'>
+        <tr>
+            <td width='40%' style='border-right:0.8px solid #000;
+                                   border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Código:</strong>
+            </td>
+            <td width='60%' style='border-bottom:0.8px solid #000;
+                                   padding:4px 6px; text-align:center;'>
+                GEAD-001-FORM
+            </td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000;
+                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Versión:</strong>
+            </td>
+            <td style='border-bottom:0.8px solid #000;
+                       padding:4px 6px; text-align:center;'>000</td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                <strong>Fecha de vigencia:</strong>
+            </td>
+            <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+        </tr>
+    </table>
+</td>
+</tr>
+</table><br>";
+
+        // ── No. Solicitud y Fecha ─────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:6px;'>
+<tr>
+<td style='width:20%; border:0.8px solid #ccc; padding:5px 8px;
+           font-size:11px; font-weight:bold; background:#f5f5f5;'>
+    NO. DE SOLICITUD:
+</td>
+<td style='width:44%; border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+    " . e($numero) . "
+</td>
+<td style='width:5%; border:none;'></td>
+<td style='width:13%; border:0.8px solid #000; padding:5px 8px;
+           font-size:11px; font-weight:bold; text-align:center; background:#f5f5f5;'>
+    FECHA:
+</td>
+<td style='width:18%; border:0.8px solid #000; padding:5px 8px;
+           font-size:11px; text-align:center;'>
+    {$fechaFormat}
+</td>
+</tr>
+</table>";
+
+        // ── Campos ────────────────────────────────────────────────────
+        $campos = [
+            'PROYECTO DE ORIGEN DE LOS MATERIALES' => $nombreOrigen,
+            'PROYECTO EN FORMULACIÓN'              => $proyectoFormul,
+            'JUSTIFICACIÓN DEL DESTINO'            => $justificacion,
+            'UNIDAD SOLICITANTE'                   => $depto,
+            'NOMBRE DE SOLICITANTE'                => $nombreSolic,
+            'CARGO DE SOLICITANTE'                 => $cargoSolic,
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:4px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+<tr>
+<td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+           font-size:11px; font-weight:bold; background:#f5f5f5;'>
+    {$label}:
+</td>
+<td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+    " . e($valor) . "
+</td>
+</tr>";
+        }
+        $html .= "</table>";
+
+        // ── Texto declaración ─────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:8px; margin-top:4px;'>
+<tr>
+<td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+           text-align:justify; line-height:1.6;'>
+    POR MEDIO DEL PRESENTE DOCUMENTO, EL SUSCRITO DECLARA FORMALMENTE LA SOLICITUD PARA
+    LA RESERVA Y JUSTIFICACIÓN DE LOS MATERIALES SOBRANTES DETALLADOS A CONTINUACIÓN,
+    LOS CUALES SE REQUIEREN PARA LA EJECUCIÓN DEL PROYECTO DE INVERSIÓN PÚBLICA QUE SE
+    EJECUTARÁ POR LA MUNICIPALIDAD ESPECIFICADO EN LA PRESENTE SOLICITUD, CUMPLIENDO CON
+    LO ESTABLECIDO EN EL MANUAL DE PROCEDIMIENTOS PARA CONTROL DE EXISTENCIAS DE MATERIALES
+    SOBRANTES DE PROYECTOS, CON LA CERTIFICACIÓN DE LAS EXISTENCIAS DEL INVENTARIO EN BODEGA
+    SEGÚN EL SIGUIENTE DETALLE:
+</td>
+</tr>
+</table>";
+
+        // ── Tabla materiales con subtotales por objeto específico ─────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+<tr>
+<th style='{$thStyle} width:5%;'>No.</th>
+<th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+<th style='{$thStyle} width:35%;'>DESCRIPCIÓN</th>
+<th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+<th style='{$thStyle} width:10%;'>CANTIDAD</th>
+<th style='{$thStyle} width:13%;'>PRECIO UNITARIO</th>
+<th style='{$thStyle} width:15%;'>SUBTOTAL</th>
+</tr>
+</thead>
+<tbody>";
+
+        $i             = 1;
+        $codigoActual  = null;
+        $nombreActual  = '';
+        $subtotalGrupo = 0;
+
+        foreach ($rows as $r) {
+
+            if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                $labelSub = "SUBTOTAL OBJETO ESPECÍFICO [" . e($codigoActual) . "]";
+                if (!empty($nombreActual)) {
+                    $labelSub .= " — " . e($nombreActual);
+                }
+                $html .= "
+<tr>
+<td colspan='6' style='{$subLabel}'>{$labelSub}</td>
+<td style='{$subStyle}'>$ " . number_format($subtotalGrupo, 4) . "</td>
+</tr>";
+                $subtotalGrupo = 0;
+            }
+
+            $codigoActual   = $r['codigo'];
+            $nombreActual   = $r['nombre_obj_spec'];
+            $subtotalGrupo += $r['subtotal'];
+
+            $html .= "
+<tr>
+<td style='{$tdC}'>{$i}</td>
+<td style='{$tdC}'>" . e($r['codigo']) . "</td>
+<td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+<td style='{$tdC}'>" . e($r['medida']) . "</td>
+<td style='{$tdC} font-weight:bold;'>" . number_format($r['cantidad']) . "</td>
+<td style='{$tdR}'>$ " . number_format($r['precio'], 4) . "</td>
+<td style='{$tdR}'>$ " . number_format($r['subtotal'], 4) . "</td>
+</tr>";
+            $i++;
+        }
+
+        if ($codigoActual !== null) {
+            $labelSub = "SUBTOTAL OBJETO ESPECÍFICO [" . e($codigoActual) . "]";
+            if (!empty($nombreActual)) {
+                $labelSub .= " — " . e($nombreActual);
+            }
+            $html .= "
+<tr>
+<td colspan='6' style='{$subLabel}'>{$labelSub}</td>
+<td style='{$subStyle}'>$ " . number_format($subtotalGrupo, 4) . "</td>
+</tr>";
+        }
+
+        $html .= "
+<tr>
+<td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                        border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+    TOTAL GENERAL
+</td>
+<td style='font-weight:bold; font-size:11px; text-align:right;
+            border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+    $ " . number_format($granTotal, 4) . "
+</td>
+</tr>
+</tbody>
+</table>";
+
+        // ── Observaciones ─────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+   style='border-collapse:collapse; font-size:11px;'>
+<tr style='background:#f2f4f8;'>
+<td style='font-weight:bold;'>OBSERVACIONES:</td>
+</tr>
+<tr>
+<td style='height:40px; vertical-align:top;'>" . e($observaciones) . "</td>
+</tr>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form001');
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('GEAD-001-FORM');
+        $mpdf->showImageErrors = false;
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+    /**
+     * Genera un PDF con el detalle de los errores de stock encontrados.
+     */
+    private function renderErrorStockPdf(array $errores)
+    {
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+                padding:6px; background:#f8d7da; text-align:center; color:#721c24;";
+        $tdStyle = "font-size:10px; border:0.8px solid #000; padding:6px;";
+        $tdC     = $tdStyle . " text-align:center;";
+
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif; margin-bottom:20px;'>
+    <tr>
+        <td style='border:2px solid #721c24; background:#f8d7da; padding:20px;
+                   text-align:center; color:#721c24;'>
+            <h2 style='margin:0; font-size:18px;'>
+                ⚠ ERROR DE STOCK INSUFICIENTE
+            </h2>
+            <p style='margin:8px 0 0 0; font-size:12px;'>
+                No es posible generar el formulario de reserva. Las siguientes cantidades
+                solicitadas exceden el stock disponible en bodega.
+            </p>
+        </td>
+    </tr>
+</table>
+
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:35%;'>MATERIAL</th>
+            <th style='{$thStyle} width:12%;'>CANT. INICIAL</th>
+            <th style='{$thStyle} width:11%;'>SALIDAS</th>
+            <th style='{$thStyle} width:11%;'>RESERVADO</th>
+            <th style='{$thStyle} width:12%;'>DISPONIBLE</th>
+            <th style='{$thStyle} width:14%;'>SOLICITADO</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i = 1;
+        foreach ($errores as $e) {
+            $exceso = $e['solicitado'] - $e['disponible'];
+            $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdStyle}'>" . e($e['nombre']) . "</td>
+            <td style='{$tdC}'>" . number_format($e['inicial']) . "</td>
+            <td style='{$tdC}'>" . number_format($e['salidas']) . "</td>
+            <td style='{$tdC}'>" . number_format($e['reservas']) . "</td>
+            <td style='{$tdC} font-weight:bold; color:#155724; background:#d4edda;'>
+                " . number_format($e['disponible']) . "
+            </td>
+            <td style='{$tdC} font-weight:bold; color:#721c24; background:#f8d7da;'>
+                " . number_format($e['solicitado']) . "
+                <br><small>(excede en " . number_format($exceso) . ")</small>
+            </td>
+        </tr>";
+            $i++;
+        }
+
+        $html .= "
+    </tbody>
+</table>
+
+<br><br>
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+    <tr>
+        <td style='border:0.8px solid #999; padding:12px; font-size:10px;
+                   background:#fff3cd; color:#856404;'>
+            <strong>Nota:</strong> La cantidad disponible se calcula como:
+            <em>Cantidad inicial − Salidas registradas − Reservas pendientes de despacho</em>.
+            Verifique las cantidades solicitadas o consulte el estado actual del inventario
+            antes de continuar.
+        </td>
+    </tr>
+</table>";
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('ERROR - Stock insuficiente');
+        $mpdf->showImageErrors = false;
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+
+
+
+    public function vistaReportePorPeriodos()
+    {
+        $proyectos = TipoProyecto::select('tipoproyecto.*')
+            ->selectSub(DB::table('entradas')->whereColumn('id_tipoproyecto', 'tipoproyecto.id')->selectRaw('MIN(fecha)'), 'primera_entrada')
+            ->orderBy('nombre')->get();
+
+        return view('backend.reportes.vistareporteporperiodos', compact('proyectos'));
+    }
+
+
+    /**
+     * REPORTE DE SALDOS POR PERÍODOS — versión corregida
+     *
+     * CAMBIO PRINCIPAL
+     * ----------------
+     * Para un proyecto CERRADO el "sobrante" no es un movimiento con fecha:
+     * es un SALDO de arranque. Por eso, en estado 'cerrado':
+     *
+     *   - ENTRADAS del período          -> SIEMPRE 0
+     *   - SALDO / EXISTENCIA INICIAL    -> entradas originales del proyecto
+     *                                      menos salidas operativas
+     *                                      menos transferencias anteriores al período
+     *   - SALIDAS del período           -> SOLO transferencias (es_transferencia = 1)
+     *                                      dentro del rango [desde, hasta]
+     *   - EXISTENCIA ACTUAL             -> inicial - salidas
+     *
+     * Así, en tu ejemplo: inicial 20, entradas 0, salidas 2, actual 18.
+     *
+     * Para un proyecto ACTIVO la lógica es la de siempre (entradas y salidas
+     * operativas dentro/fuera del período).
+     */
+
+
+
+
+
+    public function vistaPDFReportePorPeriodos(Request $request)
+    {
+        $idproy      = $request->input('idproy');
+        $desde       = $request->input('desde');
+        $hasta       = $request->input('hasta');
+
+        $proyecto = \App\Models\TipoProyecto::find($idproy);
+
+        if (!$proyecto) {
+            return 'El proyecto no existe.';
+        }
+
+        if (empty($desde) || empty($hasta)) {
+            return 'Debe indicar las fechas desde y hasta.';
+        }
+
+        // El estado lo define el proyecto, no lo que venga del formulario
+        $estado = ($proyecto->transferido == 1) ? 'cerrado' : 'activo';
+
+        $start = \Carbon\Carbon::parse($desde)->startOfDay();
+        $end   = \Carbon\Carbon::parse($hasta)->endOfDay();
+
+        $desdeFormat = \Carbon\Carbon::parse($desde)->format('d/m/Y');
+        $hastaFormat = \Carbon\Carbon::parse($hasta)->format('d/m/Y');
+
+        $logoalcaldia = 'images/logo.png';
+
+        if ($estado === 'cerrado') {
+            $tituloReporte = 'REPORTE DE SALDOS DE MATERIALES SOBRANTES';
+            $nombreCodigo  = "GEAD-003-REPO";
+
+            if (empty($proyecto->fecha_cierre)) {
+                return 'El proyecto está cerrado pero no tiene fecha de cierre registrada.';
+            }
+
+            $fechaCierre = Carbon::parse($proyecto->fecha_cierre)->startOfDay();
+            if ($start->lt($fechaCierre) || $end->lt($fechaCierre)) {
+                return 'El rango solicitado no puede ser menor a la fecha de cierre del proyecto: ' . $fechaCierre->format('d/m/Y');
+            }
+        } else {
+            $tituloReporte = 'REPORTE DE SALDOS DE MATERIALES';
+            $nombreCodigo  = "";
+        }
+
+        // ===================================================================
+        //  CONSULTA
+        //  Los reingresos entran como salidas NEGATIVAS con la fecha del reingreso.
+        // ===================================================================
+        if ($estado === 'cerrado') {
+
+            $rows = DB::select("
+        WITH entradas_cte AS (
+            SELECT
+                ed.id               AS id_entradadetalle,
+                ed.id_material,
+                ed.precio,
+                ed.cantidad_inicial AS cantidad_entrada
+            FROM entradas_detalle ed
+            JOIN entradas e ON e.id = ed.id_entradas
+            WHERE e.id_tipoproyecto = ?
+        ),
+        salidas_oper AS (
+            SELECT
+                sd.id_entrada_detalle,
+                sd.cantidad_salida,
+                s.fecha AS fecha_salida
+            FROM salidas_detalle sd
+            JOIN salidas s ON s.id = sd.id_salida
+            WHERE s.id_tipoproyecto = ?
+              AND (s.es_transferencia = 0 OR s.es_transferencia IS NULL)
+
+            UNION ALL
+
+            SELECT
+                sd.id_entrada_detalle,
+                -r.cantidad,
+                r.fecha
+            FROM salidas_detalle_reingreso r
+            JOIN salidas_detalle sd ON sd.id = r.id_salida_detalle
+            JOIN salidas s          ON s.id  = sd.id_salida
+            WHERE s.id_tipoproyecto = ?
+              AND (s.es_transferencia = 0 OR s.es_transferencia IS NULL)
+        ),
+        salidas_transf AS (
+            SELECT
+                sd.id_entrada_detalle,
+                sd.cantidad_salida,
+                s.fecha AS fecha_salida
+            FROM salidas_detalle sd
+            JOIN salidas s ON s.id = sd.id_salida
+            WHERE s.id_tipoproyecto = ?
+              AND s.es_transferencia = 1
+        ),
+        in_total AS (
+            SELECT id_entradadetalle, SUM(cantidad_entrada) AS qty
+            FROM entradas_cte
+            GROUP BY id_entradadetalle
+        ),
+        oper_before AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty
+            FROM salidas_oper
+            WHERE fecha_salida < ?
+            GROUP BY id_entrada_detalle
+        ),
+        oper_period AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty
+            FROM salidas_oper
+            WHERE fecha_salida >= ? AND fecha_salida <= ?
+            GROUP BY id_entrada_detalle
+        ),
+        transf_before AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty
+            FROM salidas_transf
+            WHERE fecha_salida < ?
+            GROUP BY id_entrada_detalle
+        ),
+        transf_period AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty
+            FROM salidas_transf
+            WHERE fecha_salida >= ? AND fecha_salida <= ?
+            GROUP BY id_entrada_detalle
+        ),
+        base AS (
+            SELECT
+                en.id_entradadetalle,
+                en.id_material,
+                obj.codigo                           AS codigo,
+                COALESCE(m.nombre, en.id_material)   AS descripcion,
+                um.nombre                            AS unidad_medida,
+                en.precio,
+
+                (COALESCE(it.qty, 0)
+                 - COALESCE(ob.qty, 0)
+                 - COALESCE(tb.qty, 0))                       AS saldo_inicial_cant,
+
+                0                                             AS entradas_mes_cant,
+
+                (COALESCE(op.qty, 0)
+                 + COALESCE(tp.qty, 0))                       AS salidas_mes_cant,
+
+                (COALESCE(it.qty, 0)
+                 - COALESCE(ob.qty, 0)
+                 - COALESCE(tb.qty, 0)
+                 - COALESCE(op.qty, 0)
+                 - COALESCE(tp.qty, 0))                       AS saldo_final_cant,
+
+                ((COALESCE(it.qty, 0)
+                  - COALESCE(ob.qty, 0)
+                  - COALESCE(tb.qty, 0)) * en.precio)         AS saldo_inicial_money,
+
+                0                                             AS entradas_mes_money,
+
+                ((COALESCE(op.qty, 0)
+                  + COALESCE(tp.qty, 0)) * en.precio)         AS salidas_mes_money,
+
+                ((COALESCE(it.qty, 0)
+                  - COALESCE(ob.qty, 0)
+                  - COALESCE(tb.qty, 0)
+                  - COALESCE(op.qty, 0)
+                  - COALESCE(tp.qty, 0)) * en.precio)         AS saldo_final_money
+            FROM entradas_cte en
+            LEFT JOIN materiales m          ON m.id  = en.id_material
+            LEFT JOIN objeto_especifico obj ON obj.id = m.id_objespecifico
+            LEFT JOIN unidadmedida um       ON um.id = m.id_medida
+            LEFT JOIN in_total       it ON it.id_entradadetalle  = en.id_entradadetalle
+            LEFT JOIN oper_before    ob ON ob.id_entrada_detalle = en.id_entradadetalle
+            LEFT JOIN oper_period    op ON op.id_entrada_detalle = en.id_entradadetalle
+            LEFT JOIN transf_before  tb ON tb.id_entrada_detalle = en.id_entradadetalle
+            LEFT JOIN transf_period  tp ON tp.id_entrada_detalle = en.id_entradadetalle
+        )
+        SELECT
+            b.id_material,
+            MAX(b.codigo)        AS codigo,
+            MAX(b.descripcion)   AS descripcion,
+            MAX(b.unidad_medida) AS unidad_medida,
+            b.precio,
+            SUM(b.saldo_inicial_cant)  AS saldo_inicial_cant,
+            SUM(b.entradas_mes_cant)   AS entradas_mes_cant,
+            SUM(b.salidas_mes_cant)    AS salidas_mes_cant,
+            SUM(b.saldo_final_cant)    AS saldo_final_cant,
+            SUM(b.saldo_inicial_money) AS saldo_inicial_money,
+            SUM(b.entradas_mes_money)  AS entradas_mes_money,
+            SUM(b.salidas_mes_money)   AS salidas_mes_money,
+            SUM(b.saldo_final_money)   AS saldo_final_money
+        FROM base b
+        GROUP BY b.id_material, b.precio
+        HAVING (SUM(b.entradas_mes_cant)  <> 0
+             OR SUM(b.salidas_mes_cant)   <> 0
+             OR SUM(b.saldo_inicial_cant) <> 0
+             OR SUM(b.saldo_final_cant)   <> 0)
+        ORDER BY MAX(b.codigo), MAX(b.descripcion)
+    ", [
+                $idproy, $idproy, $idproy, $idproy,
+                $start->toDateString(),                              // oper_before
+                $start->toDateString(), $end->toDateString(),        // oper_period
+                $start->toDateString(),                              // transf_before
+                $start->toDateString(), $end->toDateString(),        // transf_period
+            ]);
+
+        } else {
+
+            // ── ACTIVO ──────────────────────────────────────────────────────
+            $filtroSalidas = " AND (s.es_transferencia = 0 OR s.es_transferencia IS NULL) ";
+
+            $rows = DB::select("
+        WITH entradas_cte AS (
+            SELECT
+                ed.id               AS id_entradadetalle,
+                ed.id_material,
+                ed.precio,
+                ed.cantidad_inicial AS cantidad_entrada,
+                e.fecha             AS fecha_entrada
+            FROM entradas_detalle ed
+            JOIN entradas e ON e.id = ed.id_entradas
+            WHERE e.id_tipoproyecto = ?
+        ),
+        salidas_cte AS (
+            SELECT
+                sd.id_entrada_detalle,
+                sd.cantidad_salida,
+                s.fecha AS fecha_salida
+            FROM salidas_detalle sd
+            JOIN salidas s ON s.id = sd.id_salida
+            WHERE s.id_tipoproyecto = ?
+              {$filtroSalidas}
+
+            UNION ALL
+
+            SELECT
+                sd.id_entrada_detalle,
+                -r.cantidad,
+                r.fecha
+            FROM salidas_detalle_reingreso r
+            JOIN salidas_detalle sd ON sd.id = r.id_salida_detalle
+            JOIN salidas s          ON s.id  = sd.id_salida
+            WHERE s.id_tipoproyecto = ?
+              {$filtroSalidas}
+        ),
+        in_before AS (
+            SELECT id_entradadetalle, SUM(cantidad_entrada) AS qty_in_before
+            FROM entradas_cte
+            WHERE fecha_entrada < ?
+            GROUP BY id_entradadetalle
+        ),
+        out_before AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty_out_before
+            FROM salidas_cte
+            WHERE fecha_salida < ?
+            GROUP BY id_entrada_detalle
+        ),
+        in_period AS (
+            SELECT id_entradadetalle, SUM(cantidad_entrada) AS qty_in_period
+            FROM entradas_cte
+            WHERE fecha_entrada >= ? AND fecha_entrada <= ?
+            GROUP BY id_entradadetalle
+        ),
+        out_period AS (
+            SELECT id_entrada_detalle, SUM(cantidad_salida) AS qty_out_period
+            FROM salidas_cte
+            WHERE fecha_salida >= ? AND fecha_salida <= ?
+            GROUP BY id_entrada_detalle
+        ),
+        base AS (
+            SELECT
+                en.id_entradadetalle,
+                en.id_material,
+                obj.codigo AS codigo,
+                COALESCE(m.nombre, en.id_material) AS descripcion,
+                um.nombre AS unidad_medida,
+                en.precio,
+
+                COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0) AS saldo_inicial_cant,
+                COALESCE(ip.qty_in_period,  0) AS entradas_mes_cant,
+                COALESCE(op.qty_out_period, 0) AS salidas_mes_cant,
+                (COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)
+                 + COALESCE(ip.qty_in_period, 0)
+                 - COALESCE(op.qty_out_period, 0)) AS saldo_final_cant,
+
+                ((COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)) * en.precio) AS saldo_inicial_money,
+                (COALESCE(ip.qty_in_period,  0) * en.precio) AS entradas_mes_money,
+                (COALESCE(op.qty_out_period, 0) * en.precio) AS salidas_mes_money,
+                ((COALESCE(ib.qty_in_before, 0) - COALESCE(ob.qty_out_before, 0)
+                  + COALESCE(ip.qty_in_period, 0) - COALESCE(op.qty_out_period, 0)) * en.precio) AS saldo_final_money
+            FROM entradas_cte en
+            LEFT JOIN materiales m          ON m.id  = en.id_material
+            LEFT JOIN objeto_especifico obj ON obj.id = m.id_objespecifico
+            LEFT JOIN unidadmedida um       ON um.id = m.id_medida
+            LEFT JOIN in_before  ib ON ib.id_entradadetalle  = en.id_entradadetalle
+            LEFT JOIN out_before ob ON ob.id_entrada_detalle = en.id_entradadetalle
+            LEFT JOIN in_period  ip ON ip.id_entradadetalle  = en.id_entradadetalle
+            LEFT JOIN out_period op ON op.id_entrada_detalle = en.id_entradadetalle
+        )
+        SELECT
+            b.id_material,
+            MAX(b.codigo)        AS codigo,
+            MAX(b.descripcion)   AS descripcion,
+            MAX(b.unidad_medida) AS unidad_medida,
+            b.precio,
+            SUM(b.saldo_inicial_cant)  AS saldo_inicial_cant,
+            SUM(b.entradas_mes_cant)   AS entradas_mes_cant,
+            SUM(b.salidas_mes_cant)    AS salidas_mes_cant,
+            SUM(b.saldo_final_cant)    AS saldo_final_cant,
+            SUM(b.saldo_inicial_money) AS saldo_inicial_money,
+            SUM(b.entradas_mes_money)  AS entradas_mes_money,
+            SUM(b.salidas_mes_money)   AS salidas_mes_money,
+            SUM(b.saldo_final_money)   AS saldo_final_money
+        FROM base b
+        GROUP BY b.id_material, b.precio
+        HAVING (SUM(b.entradas_mes_cant)  <> 0
+             OR SUM(b.salidas_mes_cant)   <> 0
+             OR SUM(b.saldo_inicial_cant) <> 0
+             OR SUM(b.saldo_final_cant)   <> 0)
+        ORDER BY MAX(b.codigo), MAX(b.descripcion)
+    ", [
+                $idproy, $idproy, $idproy,
+                $start->toDateString(),                              // in_before
+                $start->toDateString(),                              // out_before
+                $start->toDateString(), $end->toDateString(),        // in_period
+                $start->toDateString(), $end->toDateString(),        // out_period
+            ]);
+        }
+
+        // ── Totales ───────────────────────────────────────────────────────
+        $base0 = [
+            'inicial_cant'  => 0,   'entradas_cant'  => 0,
+            'salidas_cant'  => 0,   'final_cant'     => 0,
+            'inicial_money' => 0.0, 'entradas_money' => 0.0,
+            'salidas_money' => 0.0, 'final_money'    => 0.0,
+        ];
+
+        $totales      = $base0;
+        $sumPorCodigo = [];
+
+        foreach ($rows as $r) {
+            $codigo = $r->codigo ?? 'SIN-CODIGO';
+
+            if (!isset($sumPorCodigo[$codigo])) {
+                $sumPorCodigo[$codigo] = ['codigo' => $codigo] + $base0;
+            }
+
+            foreach ([&$totales, &$sumPorCodigo[$codigo]] as &$t) {
+                $t['inicial_cant']   += (int)($r->saldo_inicial_cant  ?? 0);
+                $t['entradas_cant']  += (int)($r->entradas_mes_cant   ?? 0);
+                $t['salidas_cant']   += (int)($r->salidas_mes_cant    ?? 0);
+                $t['final_cant']     += (int)($r->saldo_final_cant    ?? 0);
+                $t['inicial_money']  += (float)($r->saldo_inicial_money ?? 0);
+                $t['entradas_money'] += (float)($r->entradas_mes_money  ?? 0);
+                $t['salidas_money']  += (float)($r->salidas_mes_money   ?? 0);
+                $t['final_money']    += (float)($r->saldo_final_money   ?? 0);
+            }
+            unset($t);
+        }
+
+        $fechaHoy = \Carbon\Carbon::now('America/El_Salvador')->format('d-m-Y');
+
+        // ── Render PDF ─────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'L',
+        ]);
+        $mpdf->SetTitle('Reporte de Movimientos por Proyecto');
+        $mpdf->showImageErrors = false;
+
+        if (file_exists(public_path('css/cssbodega.css'))) {
+            $mpdf->WriteHTML(
+                file_get_contents(public_path('css/cssbodega.css')),
+                \Mpdf\HTMLParserMode::HEADER_CSS
+            );
+        }
+
+        // ── Cabecera del documento ─────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            {$tituloReporte}
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>{$nombreCodigo}</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:4px;'>
+    <tr>
+        <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5; vertical-align:top;'>
+            PROYECTO DE ORIGEN DE LOS MATERIALES
+        </td>
+        <td style='border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+            " . e($proyecto->nombre ?? '') . "
+        </td>
+    </tr>
+</table>";
+
+        $estaCerrado      = $proyecto->transferido == 1;
+        $fechaCierreTexto = 'No aplica';
+
+        if ($estaCerrado) {
+            $cierre = Transferencia::where('id_tipoproyecto', $idproy)
+                ->where('tipo_salida', 'snapshot')
+                ->orderBy('id', 'desc')
+                ->first();
+            if ($cierre) {
+                $fechaCierreTexto = Carbon::parse($cierre->fecha)->format('d-m-Y');
+            }
+        }
+
+        $html .= "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-bottom:8px;'>
+    <tr>
+        <td style='width:22%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5;'>PERIODO</td>
+        <td style='width:43%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>
+            {$desdeFormat} AL {$hastaFormat}
+        </td>
+        <td style='width:20%;'></td>
+        <td style='width:7%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5; text-align:center;'>FECHA</td>
+        <td style='width:8%; border:0.8px solid #ccc; padding:6px 8px; font-size:11px; text-align:center;'>
+            {$fechaHoy}
+        </td>
+    </tr>";
+
+        if ($estaCerrado) {
+            $html .= "
+    <tr>
+        <td style='border:0.8px solid #ccc; padding:6px 8px; font-size:11px;
+                   font-weight:bold; background:#f5f5f5;'>FECHA DE CIERRE</td>
+        <td style='border:0.8px solid #ccc; padding:6px 8px; font-size:11px;'>{$fechaCierreTexto}</td>
+        <td colspan='3'></td>
+    </tr>";
+        }
+
+        $html .= "</table>";
+
+        // ── Tabla de materiales ────────────────────────────────────────────
+        $html .= "
+<table width='100%' border='1' cellspacing='0' cellpadding='4'
+       style='border-collapse:collapse; font-size:11px; margin-top:8px'>
+    <thead style='background:#f2f4f8'>
+        <tr>
+            <th style='text-align:center; width:5%'>No.</th>
+            <th style='text-align:center; width:8%'>COD PRESUP.</th>
+            <th style='text-align:center; width:8%'>UNIDAD DE MEDIDA</th>
+            <th style='text-align:center; width:14%'>DESCRIPCIÓN</th>
+            <th style='text-align:center; width:8%'>PRECIO UNITARIO</th>
+            <th style='text-align:center; width:9%'>EXISTENCIA INICIAL</th>
+            <th style='text-align:center; width:8%'>SALDO INICIAL</th>
+            <th style='text-align:center; width:8%'>ENTRADAS</th>
+            <th style='text-align:center; width:8%'>SALDO ENTRADAS</th>
+            <th style='text-align:center; width:7%'>SALIDAS</th>
+            <th style='text-align:center; width:8%'>SALDO SALIDAS</th>
+            <th style='text-align:center; width:9%'>EXISTENCIA ACTUAL</th>
+            <th style='text-align:center; width:10%'>SALDO EXISTENCIA ACTUAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i = 1;
+        foreach ($rows as $r) {
+            // Resaltar en gris claro las filas con existencia final = 0
+            $rowStyle = ((int)($r->saldo_final_cant ?? 0) === 0)
+                ? "style='background:#f5f5f5; color:#999;'"
+                : '';
+
+            $html .= "
+        <tr {$rowStyle}>
+            <td style='text-align:center'>{$i}</td>
+            <td style='text-align:center'>" . e($r->codigo ?? '') . "</td>
+            <td style='text-align:center'>" . e($r->unidad_medida ?? '') . "</td>
+            <td>" . e($r->descripcion) . "</td>
+            <td style='text-align:right'>$" . number_format($r->precio ?? 0, 4) . "</td>
+            <td style='text-align:right'>" . number_format($r->saldo_inicial_cant ?? 0) . "</td>
+            <td style='text-align:right'>$" . number_format($r->saldo_inicial_money ?? 0, 2) . "</td>
+            <td style='text-align:right'>" . number_format($r->entradas_mes_cant ?? 0) . "</td>
+            <td style='text-align:right'>$" . number_format($r->entradas_mes_money ?? 0, 2) . "</td>
+            <td style='text-align:right'>" . number_format($r->salidas_mes_cant ?? 0) . "</td>
+            <td style='text-align:right'>$" . number_format($r->salidas_mes_money ?? 0, 2) . "</td>
+            <td style='text-align:right'>" . number_format($r->saldo_final_cant ?? 0) . "</td>
+            <td style='text-align:right'>$" . number_format($r->saldo_final_money ?? 0, 2) . "</td>
+        </tr>";
+            $i++;
+        }
+
+        if (!$rows) {
+            $html .= "<tr><td colspan='13' style='text-align:center; color:#888;'>Sin movimientos en el rango seleccionado.</td></tr>";
+        }
+
+        $html .= "
+    </tbody>
+    <tfoot>
+        <tr style='font-weight:bold; background:#f9fafb'>
+            <td colspan='5' style='text-align:right'>Totales:</td>
+            <td style='text-align:right'>" . number_format($totales['inicial_cant']) . "</td>
+            <td style='text-align:right'>$" . number_format($totales['inicial_money'], 2) . "</td>
+            <td style='text-align:right'>" . number_format($totales['entradas_cant']) . "</td>
+            <td style='text-align:right'>$" . number_format($totales['entradas_money'], 2) . "</td>
+            <td style='text-align:right'>" . number_format($totales['salidas_cant']) . "</td>
+            <td style='text-align:right'>$" . number_format($totales['salidas_money'], 2) . "</td>
+            <td style='text-align:right'>" . number_format($totales['final_cant']) . "</td>
+            <td style='text-align:right'>$" . number_format($totales['final_money'], 2) . "</td>
+        </tr>
+    </tfoot>
+</table>";
+
+        // ── Resumen ────────────────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='55%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:12px'>
+    <tr style='background:#eef3ff; font-weight:bold; text-align:center'>
+        <td colspan='3'>Resumen del período {$desdeFormat} - {$hastaFormat}</td>
+    </tr>
+    <tr style='font-weight:bold; background:#f9fafb'>
+        <td></td>
+        <td style='text-align:right'>Cantidad</td>
+        <td style='text-align:right'>Dinero (\$)</td>
+    </tr>
+    <tr>
+        <td>Saldo Inicial</td>
+        <td style='text-align:right'>" . number_format($totales['inicial_cant']) . "</td>
+        <td style='text-align:right'>$" . number_format($totales['inicial_money'], 2) . "</td>
+    </tr>
+    <tr>
+        <td>Entradas del período</td>
+        <td style='text-align:right'>" . number_format($totales['entradas_cant']) . "</td>
+        <td style='text-align:right'>$" . number_format($totales['entradas_money'], 2) . "</td>
+    </tr>
+    <tr>
+        <td>Salidas del período</td>
+        <td style='text-align:right'>" . number_format($totales['salidas_cant']) . "</td>
+        <td style='text-align:right'>$" . number_format($totales['salidas_money'], 2) . "</td>
+    </tr>
+    <tr style='font-weight:bold'>
+        <td>Saldo Final</td>
+        <td style='text-align:right'>" . number_format($totales['final_cant']) . "</td>
+        <td style='text-align:right'>$" . number_format($totales['final_money'], 2) . "</td>
+    </tr>
+</table>";
+
+        // ── Resumen por código presupuestario ─────────────────────────────
+        if (!empty($sumPorCodigo)) {
+            $totalSaldoFinalCodigos = 0;
+
+            $html .= "
+    <br><br>
+    <span style='font-weight:bold; font-size:12px;'>Resumen por Código Presupuestario</span>
+    <table width='100%' border='1' cellspacing='0' cellpadding='4'
+           style='border-collapse:collapse; font-size:11px; margin-top:4px'>
+        <thead style='background:#f2f4f8'>
+            <tr>
+                <th style='width:4%'>#</th>
+                <th style='width:10%'>Código</th>
+                <th style='text-align:right; width:6%'>INICIAL</th>
+                <th style='text-align:right; width:10%'>\$ INICIAL</th>
+                <th style='text-align:right; width:6%'>ENTRADAS</th>
+                <th style='text-align:right; width:10%'>\$ ENTRADAS</th>
+                <th style='text-align:right; width:6%'>SALIDAS</th>
+                <th style='text-align:right; width:10%'>\$ SALIDAS</th>
+                <th style='text-align:right; width:6%'>SALDO</th>
+                <th style='text-align:right; width:10%'>\$ SALDO</th>
+            </tr>
+        </thead>
+        <tbody>";
+
+            $j = 1;
+            foreach ($sumPorCodigo as $s) {
+                $totalSaldoFinalCodigos += (float)$s['final_money'];
+                $html .= "
+            <tr>
+                <td>{$j}</td>
+                <td>" . e($s['codigo']) . "</td>
+                <td style='text-align:right'>" . number_format($s['inicial_cant']) . "</td>
+                <td style='text-align:right'>$" . number_format($s['inicial_money'], 2) . "</td>
+                <td style='text-align:right'>" . number_format($s['entradas_cant']) . "</td>
+                <td style='text-align:right'>$" . number_format($s['entradas_money'], 2) . "</td>
+                <td style='text-align:right'>" . number_format($s['salidas_cant']) . "</td>
+                <td style='text-align:right'>$" . number_format($s['salidas_money'], 2) . "</td>
+                <td style='text-align:right'>" . number_format($s['final_cant']) . "</td>
+                <td style='text-align:right'>$" . number_format($s['final_money'], 2) . "</td>
+            </tr>";
+                $j++;
+            }
+
+            $html .= "
+            <tr style='font-weight:bold; background:#f9fafb'>
+                <td colspan='9' style='text-align:right'>TOTAL \$ SALDO</td>
+                <td style='text-align:right'>$" . number_format($totalSaldoFinalCodigos, 2) . "</td>
+            </tr>
+        </tbody>
+    </table>";
+        }
+
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('periodos');
+
+        $mpdf->setFooter("Página {PAGENO} de {nb}");
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+    public function actaRecepcionPreviewReserva(Request $request)
+    {
+        // ── Nombre del proyecto origen ────────────────────────────────────────
+        $nombreProyecto = '—';
+        if ($request->filled('idproy')) {
+            $proyecto = TipoProyecto::find($request->idproy);
+            if ($proyecto) $nombreProyecto = $proyecto->nombre;
+        }
+        if ($nombreProyecto === '—' && $request->filled('nombre_origen')) {
+            $nombreProyecto = $request->nombre_origen;
+        }
+
+        $logoalcaldia       = 'images/logo.png';
+        $fechaFormat        = Carbon::parse($request->fecha)->format('d/m/Y');
+        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+
+        $numero        = $request->numero        ?? '';
+        $referencia    = $request->referencia    ?? '';
+        $depto         = $request->depto         ?? '';
+        $nombre        = $request->nombre        ?? '';
+        $cargo         = $request->cargo         ?? '';
+        $observaciones = $request->observaciones ?? '';
+        $tipodestino   = $request->tipodestino   ?? '';
+        $nombreFirma1  = $request->nombrefirma1  ?? '';
+        $nombreFirma2  = $request->nombrefirma2  ?? '';
+
+        $materiales = json_decode($request->materiales, true) ?? [];
+
+        // ── Armar filas de materiales ─────────────────────────────────────────
+        $rows = [];
+        foreach ($materiales as $mat) {
+            $idEntDet = $mat['id_entrada_detalle'] ?? null;
+            $codigo   = '—';
+            $medida   = '—';
+            $precio   = 0;
+
+            if ($idEntDet) {
+                // Query directo con JOINs — más robusto que eager loading encadenado
+                $entDet = DB::table('entradas_detalle as ed')
+                    ->leftJoin('materiales as m',          'm.id',           '=', 'ed.id_material')
+                    ->leftJoin('objeto_especifico as oe',  'oe.id',          '=', 'm.id_objespecifico')
+                    ->leftJoin('unidadmedida as um',       'um.id',          '=', 'm.id_medida')
+                    ->where('ed.id', $idEntDet)
+                    ->selectRaw('
+                    ed.id,
+                    ed.precio,
+                    ed.codigo        as ed_codigo,
+                    oe.codigo        as codigo_presup,
+                    um.nombre        as unidad_medida
+                ')
+                    ->first();
+
+                if ($entDet) {
+                    $codigo = $entDet->codigo_presup
+                        ?? ($entDet->ed_codigo ?: null)
+                        ?? '—';
+                    $medida = $entDet->unidad_medida ?? '—';
+                    $precio = $entDet->precio        ?? 0;
+                }
+            }
+
+            $cantidad = (int)($mat['cantidad'] ?? 0);
+            $rows[] = [
+                'codigo'   => $codigo,
+                'nombre'   => $mat['nombre'] ?? '—',
+                'medida'   => $medida,
+                'cantidad' => $cantidad,
+                'precio'   => $precio,
+                'subtotal' => $cantidad * $precio,
+            ];
+        }
+
+        usort($rows, fn($a, $b) => strcmp($a['codigo'], $b['codigo']));
+        $granTotal = array_sum(array_column($rows, 'subtotal'));
+
+        // ── Estilos ───────────────────────────────────────────────────────────
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000; padding:4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $subStyle = "font-weight:bold; font-size:10px; text-align:right; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+        $subLabel = "font-weight:bold; font-size:10px; text-align:center; border:0.8px solid #000; padding:4px; background:#f2f4f8;";
+
+        // ═════════════════════════════════════════════════════════════════════
+        // BUILD HTML
+        // ═════════════════════════════════════════════════════════════════════
+
+        // ── Encabezado ────────────────────────────────────────────────────────
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:35%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:65%; text-align:left; color:#104e8c;
+                                font-size:12px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            ACTA DE RECEPCIÓN DE<br>MATERIALES SOBRANTES
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Código:</strong>
+                    </td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>
+                        GEAD-002-ACTA
+                    </td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Versión:</strong>
+                    </td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                        <strong>Fecha de vigencia:</strong>
+                    </td>
+                    <td style='padding:4px 6px; text-align:center;'>22/05/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table><br>";
+
+        // ── No. Acta y Fecha ──────────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:4px; margin-top:6px;'>
+    <tr>
+        <td style='width:20%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            NO. DE ACTA DE RECEPCIÓN:
+        </td>
+        <td style='width:44%; border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($numero) . "
+        </td>
+        <td style='width:5%; border:none;'></td>
+        <td style='width:13%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; font-weight:bold; text-align:center; background:#f5f5f5;'>
+            FECHA:
+        </td>
+        <td style='width:18%; border:0.8px solid #000; padding:5px 8px;
+                   font-size:11px; text-align:center;'>
+            {$fechaFormat}
+        </td>
+    </tr>
+</table>";
+
+        // ── Campos del acta ───────────────────────────────────────────────────
+        $campos = [
+            'PROYECTO DE ORIGEN DE LOS MATERIALES' => $nombreProyecto,
+            'REFERENCIA DE LA SOLICITUD'           => $referencia,
+            'TIPO DE DESTINO / USO'                => $tipodestino,
+            'UNIDAD SOLICITANTE'                   => $depto,
+            'NOMBRE DE SOLICITANTE'                => $nombre,
+            'CARGO DE SOLICITANTE'                 => $cargo,
+        ];
+
+        $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:4px;'>";
+        foreach ($campos as $label => $valor) {
+            $html .= "
+    <tr>
+        <td style='width:25%; border:0.8px solid #ccc; padding:5px 8px;
+                   font-size:11px; font-weight:bold; background:#f5f5f5;'>
+            {$label}:
+        </td>
+        <td style='border:0.8px solid #ccc; padding:5px 8px; font-size:11px;'>
+            " . e($valor) . "
+        </td>
+    </tr>";
+        }
+        $html .= "</table>";
+
+        // ── Texto de declaración ──────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse; margin-bottom:8px; margin-top:4px;'>
+    <tr>
+        <td style='border:0.8px solid #000; padding:8px 10px; font-size:10px;
+                   text-align:justify; line-height:1.6;'>
+            POR MEDIO DEL PRESENTE, EL RESPONSABLE DE LA BODEGA DE PROYECTOS O RESPONSABLE ASIGNADO
+            HACE ENTREGA FORMAL DE LOS MATERIALES DETALLADOS EN EL FORMULARIO DE SOLICITUD. POR SU PARTE,
+            EL RESPONSABLE QUE RECIBE DECLARA LA RECEPCIÓN CONFORME DE LOS MISMOS, ASUMIENDO LA CUSTODIA
+            Y RESPONSABILIDAD PARA SU USO EXCLUSIVO EN EL DESTINO ESPECIFICADO Y SE COMPROMETE A REALIZAR
+            LOS REGISTROS DE CONSUMO CORRESPONDIENTES.
+        </td>
+    </tr>
+</table>";
+
+        // ── Tabla de materiales ───────────────────────────────────────────────
+        $html .= "
+<table width='100%' style='border-collapse:collapse;'>
+    <thead>
+        <tr>
+            <th style='{$thStyle} width:5%;'>No.</th>
+            <th style='{$thStyle} width:10%;'>COD PRESUP.</th>
+            <th style='{$thStyle} width:35%;'>DESCRIPCIÓN</th>
+            <th style='{$thStyle} width:12%;'>U. DE MEDIDA</th>
+            <th style='{$thStyle} width:10%;'>CANTIDAD</th>
+            <th style='{$thStyle} width:13%;'>PRECIO UNITARIO</th>
+            <th style='{$thStyle} width:15%;'>SUBTOTAL</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        $i             = 1;
+        $codigoActual  = null;
+        $subtotalGrupo = 0;
+
+        foreach ($rows as $r) {
+            if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
+                $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>SUBTOTAL [" . e($codigoActual) . "]</td>
+            <td style='{$subStyle}'>$ " . number_format($subtotalGrupo, 4) . "</td>
+        </tr>";
+                $subtotalGrupo = 0;
+            }
+
+            $codigoActual   = $r['codigo'];
+            $subtotalGrupo += $r['subtotal'];
+
+            $html .= "
+        <tr>
+            <td style='{$tdC}'>{$i}</td>
+            <td style='{$tdC}'>" . e($r['codigo']) . "</td>
+            <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
+            <td style='{$tdC}'>" . e($r['medida']) . "</td>
+            <td style='{$tdC} font-weight:bold;'>" . number_format($r['cantidad']) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['precio'], 4) . "</td>
+            <td style='{$tdR}'>$ " . number_format($r['subtotal'], 4) . "</td>
+        </tr>";
+            $i++;
+        }
+
+        if ($codigoActual !== null) {
+            $html .= "
+        <tr>
+            <td colspan='6' style='{$subLabel}'>SUBTOTAL [" . e($codigoActual) . "]</td>
+            <td style='{$subStyle}'>$ " . number_format($subtotalGrupo, 4) . "</td>
+        </tr>";
+        }
+
+        $html .= "
+        <tr>
+            <td colspan='6' style='font-weight:bold; font-size:11px; text-align:center;
+                                    border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                TOTAL GENERAL
+            </td>
+            <td style='font-weight:bold; font-size:11px; text-align:right;
+                        border:0.8px solid #000; padding:5px; background:#d9e1f2;'>
+                $ " . number_format($granTotal, 4) . "
+            </td>
+        </tr>
+    </tbody>
+</table>";
+
+        // ── Observaciones ─────────────────────────────────────────────────────
+        $html .= "
+<br>
+<table width='100%' border='1' cellspacing='0' cellpadding='6'
+       style='border-collapse:collapse; font-size:11px;'>
+    <tr style='background:#f2f4f8;'>
+        <td style='font-weight:bold;'>OBSERVACIONES:</td>
+    </tr>
+    <tr>
+        <td style='height:60px; vertical-align:top;'>" . e($observaciones) . "</td>
+    </tr>
+</table>";
+
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('acta', [$nombreFirma1, $nombreFirma2]);
+
+        // ═════════════════════════════════════════════════════════════════════
+        // GENERAR PDF
+        // ═════════════════════════════════════════════════════════════════════
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('GEAD-002-ACTA Preview');
+        $mpdf->showImageErrors = false;
+        $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
+        $mpdf->Output();
+    }
+
+
+
+
+    // ****** END  - actaRecepcionPreviewReserva
+
+
+    public function reporteTotalizadoCerrados()
+    {
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosCerrados = TipoProyecto::where('transferido', 1)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $idProyectos = $proyectosCerrados->pluck('id')->toArray();
+
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // ── Consulta principal ────────────────────────────────────────────────────
+        // existencia = físico esperado en bodega (incluye reservado)
+        // reservado  = apartado pendiente de despacho
+        // disponible = existencia - reservado
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
+            ->whereIn('e.id_tipoproyecto', $idProyectos)
+            ->selectRaw('
+            m.id as id_material,
+            m.nombre,
+            COALESCE(um.nombre, "—") as medida,
+            COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+            ed.precio as precio_unitario,
+            (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+            COALESCE(rs.total_reservado, 0) as reservado,
+            (ed.cantidad_inicial
+                - COALESCE(sd.total_salido, 0)
+                - COALESCE(rs.total_reservado, 0)) as disponible
+        ')
+            ->havingRaw('existencia > 0')
+            ->get();
+
+        // ── Agrupar por código → material, acumulando lotes ───────────────────────
+        $porCodigo = [];
+
+        foreach ($filas as $fila) {
+            $codigo     = $fila->codigo;
+            $idMaterial = $fila->id_material;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                ];
+            }
+
+            if (!isset($porCodigo[$codigo]['materiales'][$idMaterial])) {
+                $porCodigo[$codigo]['materiales'][$idMaterial] = [
+                    'nombre'         => $fila->nombre,
+                    'medida'         => $fila->medida,
+                    'stock'          => 0,   // disponible
+                    'reservado'      => 0,
+                    'fisico'         => 0,   // existencia física esperada
+                    'suma_ponderada' => 0,
+                ];
+            }
+
+            $m = &$porCodigo[$codigo]['materiales'][$idMaterial];
+            $m['stock']          += $fila->disponible;
+            $m['reservado']      += $fila->reservado;
+            $m['fisico']         += $fila->existencia;
+            $m['suma_ponderada'] += ($fila->precio_unitario * $fila->existencia);
+            unset($m);
+        }
+
+        // ── Ordenar materiales dentro de cada grupo ───────────────────────────────
+        foreach ($porCodigo as &$grupo) {
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+        }
+        unset($grupo);
+
+        ksort($porCodigo);
+
+        // ── Resumen valorizado por objeto específico (sobre existencia física) ────
+        $resumenPorCodigo = [];
+        $granTotal        = 0;
+
+        foreach ($porCodigo as $codigo => $grupo) {
+            $subtotal = 0;
+            foreach ($grupo['materiales'] as $mat) {
+                $subtotal += $mat['suma_ponderada'];
+            }
+            $resumenPorCodigo[$codigo] = $subtotal;
+            $granTotal += $subtotal;
+        }
+
+        // ── mPDF ──────────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('Inventario Totalizado - Proyectos Cerrados');
+        $mpdf->showImageErrors = false;
+
+        $totalProyectos = $proyectosCerrados->count();
+
+        // ── Estilos ───────────────────────────────────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+    padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+<td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+    <table width='100%'>
+        <tr>
+            <td style='width:30%; text-align:left;'>
+                <img src='{$logoalcaldia}' style='height:38px'>
+            </td>
+            <td style='width:70%; text-align:left; color:#104e8c;
+                        font-size:13px; font-weight:bold; line-height:1.3;'>
+                SANTA ANA NORTE<br>EL SALVADOR
+            </td>
+        </tr>
+    </table>
+</td>
+<td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+           padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+    REPORTE INVENTARIO TOTALIZADO<br>
+
+</td>
+<td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+    <table width='100%' style='font-size:10px;'>
+        <tr>
+            <td width='40%' style='border-right:0.8px solid #000;
+                                   border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Código:</strong>
+            </td>
+            <td width='60%' style='border-bottom:0.8px solid #000;
+                                   padding:4px 6px; text-align:center;'></td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000;
+                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Versión:</strong>
+            </td>
+            <td style='border-bottom:0.8px solid #000;
+                       padding:4px 6px; text-align:center;'>000</td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                <strong>Fecha de vigencia:</strong>
+            </td>
+            <td style='padding:4px 6px; text-align:center;'></td>
+        </tr>
+    </table>
+</td>
+</tr>
+</table>
+<br>";
+
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+<td style='font-size:13px; padding:4px 0;'>
+    <span style='font-weight:bold;'>Reporte:</span>
+        Inventario actual de todos los proyectos cerrados<br>
+    <span style='font-weight:bold;'>Total de proyectos cerrados incluidos:</span>
+        {$totalProyectos}<br>
+    <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+</td>
+</tr>
+</table>";
+
+        // ── Tabla detalle (sin precios) ───────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+<tr>
+    <th style='{$thStyle} width:12%;'>Obj. Espec.</th>
+    <th style='{$thStyle} width:40%;'>Material</th>
+    <th style='{$thStyle} width:12%;'>Medida</th>
+    <th style='{$thStyle} width:12%;'>Stock</th>
+    <th style='{$thStyle} width:12%;'>Reservas</th>
+    <th style='{$thStyle} width:12%;'>Stock Físico</th>
+</tr>
+</thead>
+<tbody>";
+
+        if (empty($porCodigo)) {
+            $tabla .= "
+<tr>
+    <td colspan='6' style='text-align:center; font-size:12px;
+                            border:0.8px solid #000; padding:12px; color:#888;'>
+        No se encontraron sobrantes disponibles en proyectos cerrados.
+    </td>
+</tr>";
+        } else {
+            foreach ($porCodigo as $grupo) {
+                $tabla .= "
+<tr>
+    <td colspan='6' style='font-weight:bold; font-size:11px;
+                            border:0.8px solid #000; padding:5px 8px;
+                            background:#e8eef8;'>
+        Objeto Específico: " . e($grupo['codigo']) . "
+    </td>
+</tr>";
+
+                foreach ($grupo['materiales'] as $mat) {
+                    $colorReserva = $mat['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                    $tabla .= "
+<tr>
+    <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+    <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+    <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+    <td style='{$tdC} font-weight:bold; color:#1a5c3a;'>" . number_format($mat['stock'], 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; {$colorReserva}'>" . number_format($mat['reservado'], 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; background:#f7f9fd;'>" . number_format($mat['fisico'], 0, '.', ',') . "</td>
+</tr>";
+                }
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>";
+
+        // ── Tabla resumen valorizado por objeto específico ────────────────────────
+        if (!empty($resumenPorCodigo)) {
+            $tabla .= "
+<br>
+<table width='60%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-left:auto;'>
+<thead>
+<tr>
+    <th colspan='2' style='{$thStyle} font-size:12px; background:#104e8c; color:#fff;'>
+        RESUMEN VALORIZADO POR OBJETO ESPECÍFICO
+    </th>
+</tr>
+<tr>
+    <th style='{$thStyle} width:70%;'>Objeto Específico</th>
+    <th style='{$thStyle} width:30%;'>Total Valorizado</th>
+</tr>
+</thead>
+<tbody>";
+
+            foreach ($resumenPorCodigo as $codigo => $subtotal) {
+                $tabla .= "
+<tr>
+    <td style='{$tdStyle}'>" . e($codigo) . "</td>
+    <td style='{$tdR} font-weight:bold;'>$ " . number_format($subtotal, 2, '.', ',') . "</td>
+</tr>";
+            }
+
+            $tabla .= "
+<tr>
+    <td style='{$tdStyle} text-align:right; font-weight:bold;
+                background:#d9e1f2; font-size:12px;'>
+        GRAN TOTAL:
+    </td>
+    <td style='{$tdR} font-weight:bold; background:#d9e1f2; font-size:12px;'>
+        $ " . number_format($granTotal, 2, '.', ',') . "
+    </td>
+</tr>
+</tbody>
+</table>";
+        }
+
+        // ── Render ────────────────────────────────────────────────────────────────
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+    public function reporteTotalizadoCerradosDesglosadoPrecio(Request $request)
+    {
+        // ── Límites para reportes grandes ────────────────────────────────────────
+        ini_set('pcre.backtrack_limit', '5000000');
+        ini_set('memory_limit', '1024M');
+        set_time_limit(300);
+
+        $conConteo    = $request->input('conteo', 0) == 1;
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosCerrados = TipoProyecto::where('transferido', 1)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $idProyectos = $proyectosCerrados->pluck('id')->toArray();
+
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // ── Consulta principal ────────────────────────────────────────────────────
+        // existencia = físico esperado en bodega (incluye reservado)
+        // reservado  = apartado pendiente de despacho
+        // disponible = existencia - reservado
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('tipoproyecto as tp', 'tp.id', '=', 'e.id_tipoproyecto')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
+            ->whereIn('e.id_tipoproyecto', $idProyectos)
+            ->selectRaw('
+            m.id as id_material,
+            m.nombre,
+            tp.id as id_proyecto,
+            tp.nombre as proyecto,
+            COALESCE(um.nombre, "—") as medida,
+            COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+            ed.precio as precio_unitario,
+            (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+            COALESCE(rs.total_reservado, 0) as reservado,
+            (ed.cantidad_inicial
+                - COALESCE(sd.total_salido, 0)
+                - COALESCE(rs.total_reservado, 0)) as disponible
+        ')
+            ->havingRaw('existencia > 0')
+            ->orderBy('obj.codigo')
+            ->orderBy('m.nombre')
+            ->orderBy('tp.nombre')
+            ->orderBy('ed.precio')
+            ->get();
+
+        // ── Agrupar por código → (material + proyecto) → lotes por precio ────────
+        $porCodigo = [];
+
+        foreach ($filas as $fila) {
+            $codigo = $fila->codigo;
+            $clave  = $fila->id_material . '|' . $fila->id_proyecto;
+            $precio = $fila->precio_unitario;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = ['codigo' => $codigo, 'materiales' => []];
+            }
+
+            if (!isset($porCodigo[$codigo]['materiales'][$clave])) {
+                $porCodigo[$codigo]['materiales'][$clave] = [
+                    'nombre'   => $fila->nombre,
+                    'proyecto' => $fila->proyecto,
+                    'medida'   => $fila->medida,
+                    'lotes'    => [],
+                ];
+            }
+
+            if (!isset($porCodigo[$codigo]['materiales'][$clave]['lotes'][$precio])) {
+                $porCodigo[$codigo]['materiales'][$clave]['lotes'][$precio] = [
+                    'stock'     => 0,  // disponible
+                    'reservado' => 0,
+                    'fisico'    => 0,  // existencia física esperada
+                ];
+            }
+
+            $l = &$porCodigo[$codigo]['materiales'][$clave]['lotes'][$precio];
+            $l['stock']     += $fila->disponible;
+            $l['reservado'] += $fila->reservado;
+            $l['fisico']    += $fila->existencia;
+            unset($l);
+        }
+
+        // Liberar memoria de la consulta
+        unset($filas);
+
+        // ── Ordenar ───────────────────────────────────────────────────────────────
+        foreach ($porCodigo as &$grupo) {
+            uasort($grupo['materiales'], function ($a, $b) {
+                $cmp = strcmp($a['nombre'], $b['nombre']);
+                return $cmp !== 0 ? $cmp : strcmp($a['proyecto'], $b['proyecto']);
+            });
+            foreach ($grupo['materiales'] as &$mat) {
+                ksort($mat['lotes']);
+            }
+            unset($mat);
+        }
+        unset($grupo);
+        ksort($porCodigo);
+
+        // ── Resumen valorizado (sobre existencia física) ──────────────────────────
+        $resumenPorCodigo = [];
+        $granTotal        = 0;
+
+        foreach ($porCodigo as $codigo => $grupo) {
+            $subtotal = 0;
+            foreach ($grupo['materiales'] as $mat) {
+                foreach ($mat['lotes'] as $precio => $l) {
+                    $subtotal += ($precio * $l['fisico']);
+                }
+            }
+            $resumenPorCodigo[$codigo] = $subtotal;
+            $granTotal += $subtotal;
+        }
+
+        // ── mPDF — HORIZONTAL ────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'L',
+        ]);
+        $mpdf->SetTitle('Inventario Totalizado Desglosado - Proyectos Cerrados');
+        $mpdf->showImageErrors = false;
+
+        $totalProyectos = $proyectosCerrados->count();
+
+        // ── Estilos ───────────────────────────────────────────────────────────────
+        $thStyle  = "font-weight:bold; font-size:10px; border:0.8px solid #000;
+ padding:8px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:10px; border:0.8px solid #000; padding:7px 4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $tdLote   = $tdStyle . " text-align:center; background:#f7f9fd;";
+        $tdLoteR  = $tdStyle . " text-align:right;  background:#f7f9fd;";
+
+        $thConteo     = "font-weight:bold; font-size:10px; border:0.8px solid #000;
+        padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdConteo     = $tdStyle . " text-align:center; background:#ffffff;";
+        $tdConteoLote = $tdStyle . " text-align:center; background:#f7f9fd;";
+        $tdDif        = $tdStyle . " text-align:center; background:#ffffff;";
+        $tdDifLote    = $tdStyle . " text-align:center; background:#f7f9fd;";
+
+        // ── Stylesheet + footer (siempre primero) ────────────────────────────────
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $encabezado = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+<td style='width:20%; border:0.8px solid #000; padding:6px 8px;'>
+    <table width='100%'>
+        <tr>
+            <td style='width:30%; text-align:left;'>
+                <img src='{$logoalcaldia}' style='height:38px'>
+            </td>
+            <td style='width:70%; text-align:left; color:#104e8c;
+                        font-size:13px; font-weight:bold; line-height:1.3;'>
+                SANTA ANA NORTE<br>EL SALVADOR
+            </td>
+        </tr>
+    </table>
+</td>
+<td style='width:60%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+           padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+    REPORTE INVENTARIO TOTALIZADO — DESGLOSE POR PRECIO<br>
+
+</td>
+<td style='width:20%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+    <table width='100%' style='font-size:10px;'>
+        <tr>
+            <td width='40%' style='border-right:0.8px solid #000;
+                                   border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Código:</strong>
+            </td>
+            <td width='60%' style='border-bottom:0.8px solid #000;
+                                   padding:4px 6px; text-align:center;'></td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000;
+                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Versión:</strong>
+            </td>
+            <td style='border-bottom:0.8px solid #000;
+                       padding:4px 6px; text-align:center;'>000</td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                <strong>Fecha de vigencia:</strong>
+            </td>
+            <td style='padding:4px 6px; text-align:center;'></td>
+        </tr>
+    </table>
+</td>
+</tr>
+</table>
+<br>";
+
+        $encabezado .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+<td style='font-size:13px; padding:4px 0;'>
+    <span style='font-weight:bold;'>Reporte:</span>
+        Inventario actual de todos los proyectos cerrados<br>
+    <span style='font-weight:bold;'>Total de proyectos cerrados incluidos:</span>
+        {$totalProyectos}<br>
+    <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+</td>
+</tr>
+</table>";
+
+        $mpdf->WriteHTML($encabezado, 2);
+        unset($encabezado);
+
+        // ── Anchos de columna según modo ──────────────────────────────────────────
+        if ($conConteo) {
+            $wObj  = '7%';  $wProy = '14%'; $wMat = '19%'; $wMed = '7%';
+            $wPre  = '8%';  $wStk  = '7%';  $wRes = '7%';  $wEsp = '8%';
+            $wTot  = '9%';  $wCnt  = '8%';  $wDif = '6%';
+            $colspan = 11;
+        } else {
+            $wObj  = '8%';  $wProy = '17%'; $wMat = '23%'; $wMed = '8%';
+            $wPre  = '9%';  $wStk  = '8%';  $wRes = '8%';  $wEsp = '9%';
+            $wTot  = '10%';
+            $colspan = 9;
+        }
+
+        // ── THEAD reutilizable ────────────────────────────────────────────────────
+        $thead = "
+<thead>
+<tr>
+    <th style='{$thStyle} width:{$wObj};'>Obj. Espec.</th>
+    <th style='{$thStyle} width:{$wProy};'>Proyecto</th>
+    <th style='{$thStyle} width:{$wMat};'>Material</th>
+    <th style='{$thStyle} width:{$wMed};'>Medida</th>
+    <th style='{$thStyle} width:{$wPre};'>Precio Unit.</th>
+    <th style='{$thStyle} width:{$wStk};'>Stock</th>
+    <th style='{$thStyle} width:{$wRes};'>Reservas</th>
+    <th style='{$thStyle} width:{$wEsp};'>Stock Físico</th>
+    <th style='{$thStyle} width:{$wTot};'>Total $</th>";
+
+        if ($conConteo) {
+            $thead .= "
+    <th style='{$thConteo} width:{$wCnt};'>Conteo Físico</th>
+    <th style='{$thConteo} width:{$wDif};'>Diferencia</th>";
+        }
+
+        $thead .= "
+</tr>
+</thead>";
+
+        // ── Función para enviar un bloque (tabla completa y cerrada) a mPDF ──────
+        $limiteBloque = 150000; // caracteres por WriteHTML (muy por debajo de 1,000,000)
+        $buffer       = '';
+
+        $flush = function () use (&$buffer, $mpdf, $thead) {
+            if ($buffer === '') {
+                return;
+            }
+            $html = "<table width='100%' style='border-collapse:collapse;'>"
+                . $thead
+                . "<tbody>" . $buffer . "</tbody></table>";
+            $mpdf->WriteHTML($html, 2);
+            $buffer = '';
+        };
+
+        // ── Detalle ───────────────────────────────────────────────────────────────
+        if (empty($porCodigo)) {
+            $buffer .= "
+<tr>
+    <td colspan='{$colspan}' style='text-align:center; font-size:12px;
+                                    border:0.8px solid #000; padding:12px; color:#888;'>
+        No se encontraron sobrantes disponibles en proyectos cerrados.
+    </td>
+</tr>";
+            $flush();
+        } else {
+            foreach ($porCodigo as $grupo) {
+
+                $buffer .= "
+<tr>
+    <td colspan='{$colspan}' style='font-weight:bold; font-size:10px;
+                                    border:0.8px solid #000; padding:5px 8px;
+                                    background:#e8eef8;'>
+        Objeto Específico: " . e($grupo['codigo']) . "
+    </td>
+</tr>";
+
+                foreach ($grupo['materiales'] as $mat) {
+
+                    $lotes       = $mat['lotes'];
+                    $totalLotes  = count($lotes);
+                    $esElPrimero = true;
+
+                    foreach ($lotes as $precio => $l) {
+
+                        $totalLote   = $precio * $l['fisico'];
+                        $esLoteExtra = !$esElPrimero;
+
+                        if (!$esLoteExtra) {
+                            $celdaNombre  = "<td style='{$tdStyle}'>" . e($mat['proyecto']) . "</td>
+                           <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+                           <td style='{$tdC}'>" . e($mat['medida']) . "</td>";
+                            $bgCodigo     = $tdC;
+                            $estiloConteo = $tdConteo;
+                            $estiloDif    = $tdDif;
+                        } else {
+                            $celdaNombre  = "<td style='{$tdLote}'></td>
+                           <td style='{$tdLote}'></td>
+                           <td style='{$tdLote}'></td>";
+                            $bgCodigo     = $tdLote;
+                            $estiloConteo = $tdConteoLote;
+                            $estiloDif    = $tdDifLote;
+                        }
+
+                        $baseC        = $esLoteExtra ? $tdLote  : $tdC;
+                        $baseR        = $esLoteExtra ? $tdLoteR : $tdR;
+                        $colorReserva = $l['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                        $buffer .= "
+<tr>
+    <td style='{$bgCodigo}'>" . (!$esLoteExtra ? e($grupo['codigo']) : '') . "</td>
+    {$celdaNombre}
+    <td style='{$baseR}'>$ " . number_format($precio, 2, '.', ',') . "</td>
+    <td style='{$baseC} font-weight:bold; color:#1a5c3a;'>"
+                            . number_format($l['stock'], 0, '.', ',') . "</td>
+    <td style='{$baseC} font-weight:bold; {$colorReserva}'>"
+                            . number_format($l['reservado'], 0, '.', ',') . "</td>
+    <td style='{$baseC} font-weight:bold;'>"
+                            . number_format($l['fisico'], 0, '.', ',') . "</td>
+    <td style='{$baseR} font-weight:bold;'>$ "
+                            . number_format($totalLote, 2, '.', ',') . "</td>";
+
+                        if ($conConteo) {
+                            $buffer .= "
+    <td style='{$estiloConteo}'>&nbsp;</td>
+    <td style='{$estiloDif}'>&nbsp;</td>";
+                        }
+
+                        $buffer .= "
+</tr>";
+
+                        $esElPrimero = false;
+                    }
+
+                    // ── Subtotal del material (solo si tiene más de 1 lote) ───────
+                    if ($totalLotes > 1) {
+                        $stockTotal   = array_sum(array_column($lotes, 'stock'));
+                        $reservadoTot = array_sum(array_column($lotes, 'reservado'));
+                        $fisicoTotal  = array_sum(array_column($lotes, 'fisico'));
+                        $valorTotal   = 0;
+                        foreach ($lotes as $p => $lt) {
+                            $valorTotal += $p * $lt['fisico'];
+                        }
+
+                        $buffer .= "
+<tr>
+    <td colspan='5' style='{$tdStyle} text-align:right; font-style:italic;
+                            background:#eef2fb; font-size:10px;'>
+        Subtotal: " . e($mat['nombre']) . " — " . e($mat['proyecto']) . "
+    </td>
+    <td style='{$tdC} font-weight:bold; background:#eef2fb;'>"
+                            . number_format($stockTotal, 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; background:#eef2fb;'>"
+                            . number_format($reservadoTot, 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; background:#eef2fb;'>"
+                            . number_format($fisicoTotal, 0, '.', ',') . "</td>
+    <td style='{$tdR} font-weight:bold; background:#eef2fb;'>$ "
+                            . number_format($valorTotal, 2, '.', ',') . "</td>";
+
+                        if ($conConteo) {
+                            $buffer .= "
+    <td style='{$tdConteo} background:#eef2fb;'>&nbsp;</td>
+    <td style='{$tdDif}    background:#eef2fb;'>&nbsp;</td>";
+                        }
+
+                        $buffer .= "
+</tr>";
+                    }
+
+                    // ── Si el buffer ya es grande, enviarlo a mPDF (corte limpio
+                    //    entre materiales, nunca a mitad de un lote) ───────────────
+                    if (strlen($buffer) >= $limiteBloque) {
+                        $flush();
+                    }
+                }
+            }
+
+            // Enviar lo que quede
+            $flush();
+        }
+
+        // ── Tabla resumen valorizado ──────────────────────────────────────────────
+        if (!empty($resumenPorCodigo)) {
+            $resumen = "
+<br>
+<table width='45%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-left:auto;'>
+<thead>
+<tr>
+    <th colspan='2' style='{$thStyle} font-size:12px; background:#104e8c; color:#fff;'>
+        RESUMEN VALORIZADO POR OBJETO ESPECÍFICO
+    </th>
+</tr>
+<tr>
+    <th style='{$thStyle} width:70%;'>Objeto Específico</th>
+    <th style='{$thStyle} width:30%;'>Total Valorizado</th>
+</tr>
+</thead>
+<tbody>";
+
+            foreach ($resumenPorCodigo as $codigo => $subtotal) {
+                $resumen .= "
+<tr>
+    <td style='{$tdStyle}'>" . e($codigo) . "</td>
+    <td style='{$tdR} font-weight:bold;'>$ " . number_format($subtotal, 2, '.', ',') . "</td>
+</tr>";
+            }
+
+            $resumen .= "
+<tr>
+    <td style='{$tdStyle} text-align:right; font-weight:bold;
+                background:#d9e1f2; font-size:12px;'>
+        GRAN TOTAL:
+    </td>
+    <td style='{$tdR} font-weight:bold; background:#d9e1f2; font-size:12px;'>
+        $ " . number_format($granTotal, 2, '.', ',') . "
+    </td>
+</tr>
+</tbody>
+</table>";
+
+            $mpdf->WriteHTML($resumen, 2);
+        }
+
+        // ── Render ────────────────────────────────────────────────────────────────
+        $mpdf->Output();
+    }
+
+
+
+
+
+
+
+    public function reporteConsolidadoMaterialesCerrados(Request $request)
+    {
+        $ids = $request->input('ids', []);
+
+        if (empty($ids)) {
+            abort(400, 'Debe seleccionar al menos un material.');
+        }
+
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        $proyectosCerrados = TipoProyecto::where('transferido', 1)
+            ->orderBy('nombre', 'ASC')
+            ->get();
+
+        $idProyectos = $proyectosCerrados->pluck('id')->toArray();
+
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // existencia = físico esperado en bodega (incluye reservado)
+        // ── Consulta (salidas netas de reingresos) ────────────────────────────────
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
+            ->whereIn('e.id_tipoproyecto', $idProyectos)
+            ->whereIn('ed.id_material', $ids)
+            ->selectRaw('
+        m.id as id_material,
+        m.nombre,
+        COALESCE(um.nombre, "—") as medida,
+        COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+        ed.precio as precio_unitario,
+        (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+        COALESCE(rs.total_reservado, 0) as reservado
+    ')
+            ->havingRaw('existencia > 0')
+            ->get();
+
+        // ── Agrupar por material sumando lotes + precio ponderado ─────────────────
+        $materiales = [];
+
+        foreach ($filas as $fila) {
+            $idMaterial = $fila->id_material;
+
+            if (!isset($materiales[$idMaterial])) {
+                $materiales[$idMaterial] = [
+                    'nombre'         => $fila->nombre,
+                    'medida'         => $fila->medida,
+                    'codigo'         => $fila->codigo,
+                    'fisico'         => 0,
+                    'reservado'      => 0,
+                    'suma_ponderada' => 0,
+                ];
+            }
+
+            $materiales[$idMaterial]['fisico']         += $fila->existencia;
+            $materiales[$idMaterial]['reservado']      += $fila->reservado;
+            $materiales[$idMaterial]['suma_ponderada'] += ($fila->precio_unitario * $fila->existencia);
+        }
+
+        // ── Materiales seleccionados sin stock (stock = 0, valor = 0) ─────────────
+        $idsMostrados  = array_keys($materiales);
+        $sinMovimiento = \App\Models\Materiales::whereIn('id', $ids)
+            ->whereNotIn('id', $idsMostrados)
+            ->with('unidadMedida', 'objetoEspecifico')
+            ->get();
+
+        foreach ($sinMovimiento as $mat) {
+            $materiales[$mat->id] = [
+                'nombre'         => $mat->nombre ?? '',
+                'medida'         => optional($mat->unidadMedida)->nombre ?? '',
+                'codigo'         => optional($mat->objetoEspecifico)->codigo ?? 'SIN-CODIGO',
+                'fisico'         => 0,
+                'reservado'      => 0,
+                'suma_ponderada' => 0,
+            ];
+        }
+
+        uasort($materiales, fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+
+        $totalSeleccionados = count($ids);
+
+        // ── Resumen valorizado por material ───────────────────────────────────────
+        $granTotal = 0;
+        $resumenValorizado = [];
+
+        foreach ($materiales as $idMat => $mat) {
+            $resumenValorizado[$idMat] = [
+                'nombre'   => $mat['nombre'],
+                'subtotal' => $mat['suma_ponderada'],
+            ];
+            $granTotal += $mat['suma_ponderada'];
+        }
+
+        // ── mPDF ──────────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'P',
+        ]);
+        $mpdf->SetTitle('Consolidado por Materiales — Proyectos Cerrados');
+        $mpdf->showImageErrors = false;
+
+        // ── Estilos ───────────────────────────────────────────────────────────────
+        $thStyle = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+        padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle = "font-size:11px; border:0.8px solid #000; padding:4px;";
+        $tdC     = $tdStyle . " text-align:center;";
+        $tdR     = $tdStyle . " text-align:right;";
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+    <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+        <table width='100%'>
+            <tr>
+                <td style='width:30%; text-align:left;'>
+                    <img src='{$logoalcaldia}' style='height:38px'>
+                </td>
+                <td style='width:70%; text-align:left; color:#104e8c;
+                            font-size:13px; font-weight:bold; line-height:1.3;'>
+                    SANTA ANA NORTE<br>EL SALVADOR
+                </td>
+            </tr>
+        </table>
+    </td>
+    <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+               padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+        REPORTE CONSOLIDADO DE MATERIALES<br>
+        <span style='font-size:11px; font-weight:normal;'>
+            Proyectos cerrados — stock actual
+        </span>
+    </td>
+    <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+        <table width='100%' style='font-size:10px;'>
+            <tr>
+                <td width='40%' style='border-right:0.8px solid #000;
+                                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Código:</strong>
+                </td>
+                <td width='60%' style='border-bottom:0.8px solid #000;
+                                       padding:4px 6px; text-align:center;'></td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000;
+                           border-bottom:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Versión:</strong>
+                </td>
+                <td style='border-bottom:0.8px solid #000;
+                           padding:4px 6px; text-align:center;'>000</td>
+            </tr>
+            <tr>
+                <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                    <strong>Fecha de vigencia:</strong>
+                </td>
+                <td style='padding:4px 6px; text-align:center;'></td>
+            </tr>
+        </table>
+    </td>
+</tr>
+</table>
+<br>";
+
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+    <td style='font-size:13px; padding:4px 0;'>
+        <span style='font-weight:bold;'>Materiales consultados:</span>
+            {$totalSeleccionados} &nbsp;|&nbsp;
+        <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat}
+    </td>
+</tr>
+</table>";
+
+        // ── Tabla detalle ─────────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+    <tr>
+        <th style='{$thStyle} width:15%;'>Obj. Espec.</th>
+        <th style='{$thStyle} width:37%;'>Material</th>
+        <th style='{$thStyle} width:12%;'>Medida</th>
+        <th style='{$thStyle} width:12%;'>Stock</th>
+        <th style='{$thStyle} width:12%;'>Reservas</th>
+        <th style='{$thStyle} width:12%;'>Stock Físico</th>
+    </tr>
+</thead>
+<tbody>";
+
+        if (empty($materiales)) {
+            $tabla .= "
+<tr>
+    <td colspan='6' style='text-align:center; font-size:12px;
+                            border:0.8px solid #000; padding:12px; color:#888;'>
+        No se encontraron sobrantes para los materiales seleccionados.
+    </td>
+</tr>";
+        } else {
+            foreach ($materiales as $mat) {
+                // Stock libre = lo que hay en bodega menos lo apartado
+                $libre        = $mat['fisico'] - $mat['reservado'];
+                $colorReserva = $mat['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                if ($mat['fisico'] <= 0) {
+                    $stockStyle = $tdC . " font-weight:bold; color:#c0392b; background:#fdf0ee;";
+                    $rowBg      = "background:#fdf0ee;";
+                } else {
+                    $stockStyle = $tdC . " font-weight:bold; color:#1a5c3a;";
+                    $rowBg      = "";
+                }
+
+                $tabla .= "
+<tr>
+    <td style='{$tdC} {$rowBg}'>" . e($mat['codigo']) . "</td>
+    <td style='{$tdStyle} {$rowBg}'>" . e($mat['nombre']) . "</td>
+    <td style='{$tdC} {$rowBg}'>" . e($mat['medida']) . "</td>
+    <td style='{$stockStyle}'>" . number_format($libre) . "</td>
+    <td style='{$tdC} font-weight:bold; {$colorReserva} {$rowBg}'>" . number_format($mat['reservado']) . "</td>
+    <td style='{$tdC} font-weight:bold; {$rowBg}'>" . number_format($mat['fisico']) . "</td>
+</tr>";
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>";
+
+        // ── Tabla resumen valorizado por material ─────────────────────────────────
+        if (!empty($resumenValorizado)) {
+            $tabla .= "
+<br>
+<table width='60%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-left:auto;'>
+<thead>
+    <tr>
+        <th colspan='2' style='{$thStyle} font-size:12px; background:#104e8c; color:#fff;'>
+            RESUMEN VALORIZADO POR MATERIAL
+        </th>
+    </tr>
+    <tr>
+        <th style='{$thStyle} width:70%;'>Material</th>
+        <th style='{$thStyle} width:30%;'>Total Valorizado</th>
+    </tr>
+</thead>
+<tbody>";
+
+            foreach ($resumenValorizado as $mat) {
+                $tabla .= "
+    <tr>
+        <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+        <td style='{$tdR} font-weight:bold;'>$ " . number_format($mat['subtotal'], 2, '.', ',') . "</td>
+    </tr>";
+            }
+
+            $tabla .= "
+    <tr>
+        <td style='{$tdStyle} text-align:right; font-weight:bold;
+                    background:#d9e1f2; font-size:12px;'>
+            GRAN TOTAL:
+        </td>
+        <td style='{$tdR} font-weight:bold; background:#d9e1f2; font-size:12px;'>
+            $ " . number_format($granTotal, 2, '.', ',') . "
+        </td>
+    </tr>
+</tbody>
+</table>";
+        }
+
+        // ── Render ────────────────────────────────────────────────────────────────
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+    public function reporteConteoFisicoCerrado($id)
+    {
+        $proyecto     = TipoProyecto::findOrFail($id);
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // ── Consulta ──────────────────────────────────────────────────────────────
+        // existencia  = lo que físicamente debe estar en bodega (incluye reservado)
+        // reservado   = apartado pendiente de despacho
+        // disponible  = existencia - reservado
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
+            ->where('e.id_tipoproyecto', $id)
+            ->selectRaw('
+            m.id as id_material,
+            m.nombre,
+            COALESCE(um.nombre, "—") as medida,
+            COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+            ed.precio as precio_unitario,
+            (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+            COALESCE(rs.total_reservado, 0) as reservado,
+            (ed.cantidad_inicial
+                - COALESCE(sd.total_salido, 0)
+                - COALESCE(rs.total_reservado, 0)) as disponible
+        ')
+            ->havingRaw('existencia > 0')
+            ->get();
+
+        // ── Agrupar por código → material, acumulando lotes ───────────────────────
+        $porCodigo = [];
+
+        foreach ($filas as $fila) {
+            $codigo     = $fila->codigo;
+            $idMaterial = $fila->id_material;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                ];
+            }
+
+            if (!isset($porCodigo[$codigo]['materiales'][$idMaterial])) {
+                $porCodigo[$codigo]['materiales'][$idMaterial] = [
+                    'nombre'         => $fila->nombre,
+                    'medida'         => $fila->medida,
+                    'stock'          => 0,   // disponible
+                    'reservado'      => 0,
+                    'fisico'         => 0,   // existencia física esperada
+                    'suma_ponderada' => 0,
+                ];
+            }
+
+            $m = &$porCodigo[$codigo]['materiales'][$idMaterial];
+            $m['stock']          += $fila->disponible;
+            $m['reservado']      += $fila->reservado;
+            $m['fisico']         += $fila->existencia;
+            $m['suma_ponderada'] += ($fila->precio_unitario * $fila->existencia);
+            unset($m);
+        }
+
+        foreach ($porCodigo as &$grupo) {
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+        }
+        unset($grupo);
+
+        ksort($porCodigo);
+
+        // ── Resumen valorizado por objeto específico (sobre existencia física) ────
+        $resumenPorCodigo = [];
+        $granTotal        = 0;
+
+        foreach ($porCodigo as $codigo => $grupo) {
+            $subtotal = 0;
+            foreach ($grupo['materiales'] as $mat) {
+                $subtotal += $mat['suma_ponderada'];
+            }
+            $resumenPorCodigo[$codigo] = $subtotal;
+            $granTotal += $subtotal;
+        }
+
+        // ── mPDF ──────────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'L',
+        ]);
+        $mpdf->SetTitle('Conteo Físico — ' . $proyecto->nombre);
+        $mpdf->showImageErrors = false;
+
+        // ── Estilos ───────────────────────────────────────────────────────────────
+        $thStyle  = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+         padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $thBlanco = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+         padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:11px; border:0.8px solid #000; padding:8px 4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $tdBlanco = "font-size:11px; border:0.8px solid #000; padding:8px 4px; text-align:center;";
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+<td style='width:20%; border:0.8px solid #000; padding:6px 8px;'>
+    <table width='100%'>
+        <tr>
+            <td style='width:30%; text-align:left;'>
+                <img src='{$logoalcaldia}' style='height:38px'>
+            </td>
+            <td style='width:70%; text-align:left; color:#104e8c;
+                        font-size:13px; font-weight:bold; line-height:1.3;'>
+                SANTA ANA NORTE<br>EL SALVADOR
+            </td>
+        </tr>
+    </table>
+</td>
+<td style='width:55%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+           padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+    REPORTE PARA LEVANTAMIENTO FÍSICO<br>
+</td>
+<td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+    <table width='100%' style='font-size:10px;'>
+        <tr>
+            <td width='40%' style='border-right:0.8px solid #000;
+                                   border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Código:</strong>
+            </td>
+            <td width='60%' style='border-bottom:0.8px solid #000;
+                                   padding:4px 6px; text-align:center;'></td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000;
+                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Versión:</strong>
+            </td>
+            <td style='border-bottom:0.8px solid #000;
+                       padding:4px 6px; text-align:center;'>000</td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                <strong>Fecha de vigencia:</strong>
+            </td>
+            <td style='padding:4px 6px; text-align:center;'></td>
+        </tr>
+    </table>
+</td>
+</tr>
+</table>
+<br>";
+
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+<td style='font-size:13px; padding:4px 0;'>
+    <span style='font-weight:bold;'>Proyecto:</span> " . e($proyecto->nombre) . "<br>
+    <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat} &nbsp;|&nbsp;
+</td>
+</tr>
+</table>";
+
+        // ── Tabla detalle ─────────────────────────────────────────────────────────
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+<tr>
+    <th style='{$thStyle} width:10%;'>Obj. Espec.</th>
+    <th style='{$thStyle} width:30%;'>Material</th>
+    <th style='{$thStyle} width:8%;'>Medida</th>
+    <th style='{$thStyle} width:10%;'>Stock Sistema</th>
+    <th style='{$thStyle} width:10%;'>Reservas</th>
+    <th style='{$thStyle} width:10%;'>Stock Físico</th>
+    <th style='{$thBlanco} width:11%;'>Conteo Físico</th>
+    <th style='{$thBlanco} width:11%;'>Diferencia</th>
+</tr>
+</thead>
+<tbody>";
+
+        if (empty($porCodigo)) {
+            $tabla .= "
+<tr>
+    <td colspan='8' style='text-align:center; font-size:12px;
+                            border:0.8px solid #000; padding:12px; color:#888;'>
+        No se encontraron materiales con existencia disponible.
+    </td>
+</tr>";
+        } else {
+            foreach ($porCodigo as $grupo) {
+                $tabla .= "
+<tr>
+    <td colspan='8' style='font-weight:bold; font-size:11px;
+                            border:0.8px solid #000; padding:5px 8px;
+                            background:#e8eef8;'>
+        Objeto Específico: " . e($grupo['codigo']) . "
+    </td>
+</tr>";
+
+                foreach ($grupo['materiales'] as $mat) {
+                    $colorReserva = $mat['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                    $tabla .= "
+<tr>
+    <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+    <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+    <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+    <td style='{$tdC} font-weight:bold; color:#1a5c3a;'>" . number_format($mat['stock'], 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; {$colorReserva}'>" . number_format($mat['reservado'], 0, '.', ',') . "</td>
+    <td style='{$tdC} font-weight:bold; background:#f7f9fd;'>" . number_format($mat['fisico'], 0, '.', ',') . "</td>
+    <td style='{$tdBlanco}'>&nbsp;</td>
+    <td style='{$tdBlanco}'>&nbsp;</td>
+</tr>";
+                }
+            }
+        }
+
+        $tabla .= "
+</tbody>
+</table>
+<br>";
+
+        // ── Tabla resumen valorizado por objeto específico ────────────────────────
+        if (!empty($resumenPorCodigo)) {
+            $tabla .= "
+<table width='50%' style='border-collapse:collapse; font-family:Arial, sans-serif; margin-left:auto;'>
+<thead>
+<tr>
+    <th colspan='2' style='{$thStyle} font-size:12px; background:#104e8c; color:#fff;'>
+        RESUMEN VALORIZADO POR OBJETO ESPECÍFICO
+    </th>
+</tr>
+<tr>
+    <th style='{$thStyle} width:70%;'>Objeto Específico</th>
+    <th style='{$thStyle} width:30%;'>Total Valorizado</th>
+</tr>
+</thead>
+<tbody>";
+
+            foreach ($resumenPorCodigo as $codigo => $subtotal) {
+                $tabla .= "
+<tr>
+    <td style='{$tdStyle}'>" . e($codigo) . "</td>
+    <td style='{$tdR} font-weight:bold;'>$ " . number_format($subtotal, 2, '.', ',') . "</td>
+</tr>";
+            }
+
+            $tabla .= "
+<tr>
+    <td style='{$tdStyle} text-align:right; font-weight:bold;
+                background:#d9e1f2; font-size:12px;'>
+        GRAN TOTAL:
+    </td>
+    <td style='{$tdR} font-weight:bold; background:#d9e1f2; font-size:12px;'>
+        $ " . number_format($granTotal, 2, '.', ',') . "
+    </td>
+</tr>
+</tbody>
+</table>";
+        }
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+    public function reporteLoteCerrado($id)
+    {
+        $proyecto     = TipoProyecto::findOrFail($id);
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
+        $logoalcaldia = 'images/logo.png';
+
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // ── Consulta ──────────────────────────────────────────────────────────────
+        // existencia = físico esperado en bodega (incluye reservado)
+        // reservado  = apartado pendiente de despacho
+        // disponible = existencia - reservado
+        $filas = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
+            ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
+            ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
+            ->where('e.id_tipoproyecto', $id)
+            ->selectRaw('
+            ed.id as id_entrada_detalle,
+            m.id as id_material,
+            m.nombre,
+            COALESCE(um.nombre, "—") as medida,
+            COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
+            ed.precio,
+            (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+            COALESCE(rs.total_reservado, 0) as reservado,
+            (ed.cantidad_inicial
+                - COALESCE(sd.total_salido, 0)
+                - COALESCE(rs.total_reservado, 0)) as disponible
+        ')
+            ->havingRaw('existencia > 0')
+            ->orderBy('m.nombre')
+            ->get();
+
+        // Agrupar por código de objeto específico.
+        // La clave única es el id del lote (ed.id), así cada lote sale en su propia fila.
+        $porCodigo = [];
+
+        foreach ($filas as $fila) {
+            $codigo     = $fila->codigo;
+            $claveUnica = $fila->id_entrada_detalle;
+
+            if (!isset($porCodigo[$codigo])) {
+                $porCodigo[$codigo] = [
+                    'codigo'     => $codigo,
+                    'materiales' => [],
+                ];
+            }
+
+            $porCodigo[$codigo]['materiales'][$claveUnica] = [
+                'nombre'    => $fila->nombre,
+                'medida'    => $fila->medida,
+                'precio'    => (float) $fila->precio,
+                'stock'     => (float) $fila->disponible,
+                'reservado' => (float) $fila->reservado,
+                'fisico'    => (float) $fila->existencia,
+            ];
+        }
+
+        foreach ($porCodigo as &$grupo) {
+            uasort($grupo['materiales'], fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+        }
+        unset($grupo);
+
+        ksort($porCodigo);
+
+        // ── mPDF ─────────────────────────────────────────────────────────────────
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'     => sys_get_temp_dir(),
+            'format'      => 'LETTER',
+            'orientation' => 'L',
+        ]);
+        $mpdf->SetTitle('Existencia por Lote — ' . $proyecto->nombre);
+        $mpdf->showImageErrors = false;
+
+        // ── Encabezado ────────────────────────────────────────────────────────────
+        $tabla = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+<tr>
+<td style='width:20%; border:0.8px solid #000; padding:6px 8px;'>
+    <table width='100%'>
+        <tr>
+            <td style='width:30%; text-align:left;'>
+                <img src='{$logoalcaldia}' style='height:38px'>
+            </td>
+            <td style='width:70%; text-align:left; color:#104e8c;
+                        font-size:13px; font-weight:bold; line-height:1.3;'>
+                SANTA ANA NORTE<br>EL SALVADOR
+            </td>
+        </tr>
+    </table>
+</td>
+<td style='width:55%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+           padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+    REPORTE PARA LEVANTAMIENTO FÍSICO<br>
+</td>
+<td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+    <table width='100%' style='font-size:10px;'>
+        <tr>
+            <td width='40%' style='border-right:0.8px solid #000;
+                                   border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Código:</strong>
+            </td>
+            <td width='60%' style='border-bottom:0.8px solid #000;
+                                   padding:4px 6px; text-align:center;'></td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000;
+                       border-bottom:0.8px solid #000; padding:4px 6px;'>
+                <strong>Versión:</strong>
+            </td>
+            <td style='border-bottom:0.8px solid #000;
+                       padding:4px 6px; text-align:center;'>000</td>
+        </tr>
+        <tr>
+            <td style='border-right:0.8px solid #000; padding:4px 6px;'>
+                <strong>Fecha de vigencia:</strong>
+            </td>
+            <td style='padding:4px 6px; text-align:center;'></td>
+        </tr>
+    </table>
+</td>
+</tr>
+</table>
+<br>";
+
+        $tabla .= "
+<table width='100%' style='margin-bottom:4px; border-collapse:collapse;'>
+<tr>
+<td style='font-size:13px; padding:4px 0;'>
+    <span style='font-weight:bold;'>Proyecto:</span> " . e($proyecto->nombre) . "<br>
+    <span style='font-weight:bold;'>Fecha de generación:</span> {$fechaFormat} &nbsp;|&nbsp;
+</td>
+</tr>
+</table>";
+
+        $thStyle  = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+ padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $thBlanco = "font-weight:bold; font-size:11px; border:0.8px solid #000;
+ padding:5px 4px; background:#d9e1f2; text-align:center;";
+        $tdStyle  = "font-size:11px; border:0.8px solid #000; padding:8px 4px;";
+        $tdC      = $tdStyle . " text-align:center;";
+        $tdR      = $tdStyle . " text-align:right;";
+        $tdBlanco = "font-size:11px; border:0.8px solid #000; padding:8px 4px; text-align:center;";
+
+        $tabla .= "
+<table width='100%' style='border-collapse:collapse;'>
+<thead>
+<tr>
+    <th style='{$thStyle} width:8%;'>Obj. Espec.</th>
+    <th style='{$thStyle} width:22%;'>Material</th>
+    <th style='{$thStyle} width:7%;'>Medida</th>
+    <th style='{$thStyle} width:8%;'>Stock Sistema</th>
+    <th style='{$thStyle} width:8%;'>Reservas</th>
+    <th style='{$thStyle} width:8%;'>Stock Físico</th>
+    <th style='{$thStyle} width:9%;'>Precio Unitario</th>
+    <th style='{$thStyle} width:9%;'>Total</th>
+    <th style='{$thBlanco} width:11%;'>Conteo Físico</th>
+    <th style='{$thBlanco} width:10%;'>Diferencia</th>
+</tr>
+</thead>
+<tbody>";
+
+        if (empty($porCodigo)) {
+            $tabla .= "
+<tr>
+    <td colspan='10' style='text-align:center; font-size:12px;
+                            border:0.8px solid #000; padding:12px; color:#888;'>
+        No se encontraron materiales con existencia disponible.
+    </td>
+</tr>";
+        } else {
+            $granTotal = 0;
+
+            foreach ($porCodigo as $grupo) {
+                $subtotal = 0;
+
+                $tabla .= "
+<tr>
+    <td colspan='10' style='font-weight:bold; font-size:11px;
+                            border:0.8px solid #000; padding:5px 8px;
+                            background:#e8eef8;'>
+        Objeto Específico: " . e($grupo['codigo']) . "
+    </td>
+</tr>";
+
+                foreach ($grupo['materiales'] as $mat) {
+                    // El valor se calcula sobre la existencia física (incluye reservado)
+                    $total     = $mat['fisico'] * $mat['precio'];
+                    $subtotal += $total;
+
+                    $colorReserva = $mat['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                    $tabla .= "
+<tr>
+    <td style='{$tdC}'>" . e($grupo['codigo']) . "</td>
+    <td style='{$tdStyle}'>" . e($mat['nombre']) . "</td>
+    <td style='{$tdC}'>" . e($mat['medida']) . "</td>
+    <td style='{$tdC} font-weight:bold; color:#1a5c3a;'>" . number_format($mat['stock'], 2) . "</td>
+    <td style='{$tdC} font-weight:bold; {$colorReserva}'>" . number_format($mat['reservado'], 2) . "</td>
+    <td style='{$tdC} font-weight:bold; background:#f7f9fd;'>" . number_format($mat['fisico'], 2) . "</td>
+    <td style='{$tdR}'>$ " . number_format($mat['precio'], 4) . "</td>
+    <td style='{$tdR} font-weight:bold;'>$ " . number_format($total, 2) . "</td>
+    <td style='{$tdBlanco}'>&nbsp;</td>
+    <td style='{$tdBlanco}'>&nbsp;</td>
+</tr>";
+                }
+
+                $granTotal += $subtotal;
+
+                // Subtotal por objeto específico
+                $tabla .= "
+<tr>
+    <td colspan='7' style='text-align:right; font-weight:bold; font-size:11px;
+                            border:0.8px solid #000; padding:5px 8px;
+                            background:#f5f5f5;'>
+        Subtotal " . e($grupo['codigo']) . ":
+    </td>
+    <td style='text-align:right; font-weight:bold; font-size:11px;
+                border:0.8px solid #000; padding:5px 8px; background:#f5f5f5;'>
+        $ " . number_format($subtotal, 2) . "
+    </td>
+    <td colspan='2' style='border:0.8px solid #000; background:#f5f5f5;'>&nbsp;</td>
+</tr>";
+            }
+
+            // Gran total
+            $tabla .= "
+<tr>
+    <td colspan='7' style='text-align:right; font-weight:bold; font-size:12px;
+                            border:0.8px solid #000; padding:6px 8px;
+                            background:#d9e1f2;'>
+        GRAN TOTAL:
+    </td>
+    <td style='text-align:right; font-weight:bold; font-size:12px;
+                border:0.8px solid #000; padding:6px 8px; background:#d9e1f2;'>
+        $ " . number_format($granTotal, 2) . "
+    </td>
+    <td colspan='2' style='border:0.8px solid #000; background:#d9e1f2;'>&nbsp;</td>
+</tr>";
+        }
+
+        $tabla .= "
+</tbody>
+</table>
+<br>";
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->setFooter("Página: " . '{PAGENO}' . "/" . '{nb}');
+        $mpdf->WriteHTML($tabla, 2);
+        $mpdf->Output();
+    }
+
+
+
+    public function pdfReporteSalidaTalonario(Request $request)
+    {
+        $fecha          = $request->input('fecha', '');
+        $idProyecto     = $request->input('proyecto', '');
+        $descripcion    = $request->input('descripcion', '');
+        $nTalonario     = $request->input('n_talonario', '');
+        $nombreRecibe   = $request->input('nombre_recibe', '');
+        $noEquipo       = $request->input('no_equipo', '');
+        $motorista      = $request->input('motorista', '');
+        $codigo         = $request->input('codigo', '');
+        $contenedorJson = $request->input('contenedorArray', '[]');
+        $contenedor     = json_decode($contenedorJson, true) ?? [];
+
+        $infoProyecto = TipoProyecto::find($idProyecto);
+        $nombreProyecto = $infoProyecto ? htmlspecialchars($infoProyecto->nombre) : '';
+        $fechaFmt     = $fecha ? date('d/m/Y', strtotime($fecha)) : '';
+        $logoalcaldia = 'images/logo.png';
+
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            FORMULARIO DE SALIDA DE BODEGA
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>INAR-003-FORM</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                    <td style='padding:4px 6px; text-align:center;'>18/03/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<br>
+
+<table width='100%' style='font-family:Arial, sans-serif; font-size:12px; border-collapse:collapse;'>
+
+    {{-- Fila 1: Fecha + No. Equipo --}}
+    <tr>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>FECHA:</strong> &nbsp; {$fechaFmt}
+        </td>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>NO. EQUIPO:</strong> &nbsp; " . e($noEquipo) . "
+        </td>
+    </tr>
+
+    {{-- Fila 2: Proyecto --}}
+    <tr>
+        <td colspan='2' style='padding:4px 0;'>
+            <strong>PROYECTO:</strong> &nbsp; {$nombreProyecto}
+        </td>
+    </tr>
+
+    {{-- Fila 3: Motorista + Código --}}
+    <tr>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>MOTORISTA:</strong> &nbsp; " . e($motorista) . "
+        </td>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>CÓDIGO:</strong> &nbsp; " . e($codigo) . "
+        </td>
+    </tr>
+
+    {{-- Fila 4: Maestro de Obra --}}
+    <tr>
+        <td colspan='2' style='padding:4px 0;'>
+            <strong>MAESTRO DE OBRA:</strong> &nbsp; " . e($nombreRecibe) . "
+        </td>
+    </tr>
+
+</table>
+
+<br>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; font-size:12px;'>
+    <thead>
+        <tr>
+            <th style='width:15%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>CANTIDAD</th>
+            <th style='width:70%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>DESCRIPCION</th>
+            <th style='width:15%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>UNIDAD</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        foreach ($contenedor as $item) {
+            $cantidad  = htmlspecialchars($item['infoCantidad'] ?? '');
+            $nombreMat = htmlspecialchars($item['nombreMaterial'] ?? '');
+            $unidadMed = '';
+
+            if (!empty($item['infoIdEntradaDeta'])) {
+                $entDet = \App\Models\EntradasDetalle::with('material.unidadMedida')
+                    ->find($item['infoIdEntradaDeta']);
+                if ($entDet && $entDet->material) {
+                    $nombreMat = htmlspecialchars($entDet->material->nombre);
+                    if ($entDet->material->unidadMedida) {
+                        $unidadMed = htmlspecialchars($entDet->material->unidadMedida->nombre);
+                    }
+                }
+            }
+
+            $html .= "
+    <tr>
+        <td style='border:0.8px solid #000; padding:5px 8px; text-align:center;'>{$cantidad}</td>
+        <td style='border:0.8px solid #000; padding:5px 8px;'>{$nombreMat}</td>
+        <td style='border:0.8px solid #000; padding:5px 8px; text-align:center;'>{$unidadMed}</td>
+    </tr>";
+        }
+
+        $html .= "
+    </tbody>
+</table>
+
+" . Firmas::html('talonario');
+
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'       => sys_get_temp_dir(),
+            'format'        => 'LETTER',
+            'margin_top'    => 15,
+            'margin_bottom' => 15,
+            'margin_left'   => 15,
+            'margin_right'  => 15,
+        ]);
+
+        $mpdf->SetTitle('Formulario de Salida de Bodega');
+        $mpdf->showImageErrors = false;
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->WriteHTML($html, 2);
+        $mpdf->Output('salida_bodega_' . Carbon::now('America/El_Salvador')->format('Ymd_His') . '.pdf', 'I');
+    }
+
+
+
+
+
+    public function pdfReporteSalidaGuardada(Request $request)
+    {
+        $idSalida = $request->input('id', '');
+
+        $salida = Salidas::with(['tipoproyecto', 'detalle.entradaDetalle.material.unidadMedida'])->find($idSalida);
+
+        if (!$salida) {
+            abort(404, 'Salida no encontrada');
+        }
+
+        $fechaFmt       = $salida->fecha ? date('d/m/Y', strtotime($salida->fecha)) : '';
+        $nombreProyecto = $salida->tipoproyecto ? htmlspecialchars($salida->tipoproyecto->nombre) : '';
+        $descripcion    = $salida->descripcion ?? '';
+        $nTalonario     = $salida->ficha_talonario ?? '';
+        $nombreRecibe   = $salida->ficha_nombre ?? '';
+        $noEquipo       = $salida->ficha_no_equipo ?? '';
+        $motorista      = $salida->ficha_motorista ?? '';
+        $codigo         = $salida->ficha_codigo ?? '';
+        $logoalcaldia   = 'images/logo.png';
+
+        $html = "
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
+    <tr>
+        <td style='width:25%; border:0.8px solid #000; padding:6px 8px;'>
+            <table width='100%'>
+                <tr>
+                    <td style='width:30%; text-align:left;'>
+                        <img src='{$logoalcaldia}' style='height:38px'>
+                    </td>
+                    <td style='width:70%; text-align:left; color:#104e8c; font-size:13px; font-weight:bold; line-height:1.3;'>
+                        SANTA ANA NORTE<br>EL SALVADOR
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style='width:50%; border-top:0.8px solid #000; border-bottom:0.8px solid #000;
+                   padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
+            FORMULARIO DE SALIDA DE BODEGA
+        </td>
+        <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
+            <table width='100%' style='font-size:10px;'>
+                <tr>
+                    <td width='40%' style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Código:</strong></td>
+                    <td width='60%' style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>INAR-003-FORM</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; border-bottom:0.8px solid #000; padding:4px 6px;'><strong>Versión:</strong></td>
+                    <td style='border-bottom:0.8px solid #000; padding:4px 6px; text-align:center;'>000</td>
+                </tr>
+                <tr>
+                    <td style='border-right:0.8px solid #000; padding:4px 6px;'><strong>Fecha de vigencia:</strong></td>
+                    <td style='padding:4px 6px; text-align:center;'>18/03/2026</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<br>
+
+<table width='100%' style='font-family:Arial, sans-serif; font-size:12px; border-collapse:collapse;'>
+    <tr>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>FECHA:</strong> &nbsp; {$fechaFmt}
+        </td>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>NO. EQUIPO:</strong> &nbsp; " . e($noEquipo) . "
+        </td>
+    </tr>
+    <tr>
+        <td colspan='2' style='padding:4px 0;'>
+            <strong>PROYECTO:</strong> &nbsp; {$nombreProyecto}
+        </td>
+    </tr>
+    <tr>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>MOTORISTA:</strong> &nbsp; " . e($motorista) . "
+        </td>
+        <td width='50%' style='padding:4px 0;'>
+            <strong>CÓDIGO:</strong> &nbsp; " . e($codigo) . "
+        </td>
+    </tr>
+    <tr>
+        <td colspan='2' style='padding:4px 0;'>
+            <strong>MAESTRO DE OBRA:</strong> &nbsp; " . e($nombreRecibe) . "
+        </td>
+    </tr>
+</table>
+
+<br>
+
+<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif; font-size:12px;'>
+    <thead>
+        <tr>
+            <th style='width:15%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>CANTIDAD</th>
+            <th style='width:70%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>DESCRIPCION</th>
+             <th style='width:15%; border:0.8px solid #000; padding:6px 8px; text-align:center; background:#f0f0f0;'>UNIDAD</th>
+        </tr>
+    </thead>
+    <tbody>";
+
+        foreach ($salida->detalle as $fila) {
+            $cantidad  = htmlspecialchars($fila->cantidad_salida ?? '');
+            $nombreMat = '';
+            $unidadMed = '';
+
+            if ($fila->entradaDetalle && $fila->entradaDetalle->material) {
+                $nombreMat = htmlspecialchars($fila->entradaDetalle->material->nombre);
+                if ($fila->entradaDetalle->material->unidadMedida) {
+                    $unidadMed = htmlspecialchars($fila->entradaDetalle->material->unidadMedida->nombre);
+                }
+            }
+
+            $html .= "
+    <tr>
+        <td style='border:0.8px solid #000; padding:5px 8px; text-align:center;'>{$cantidad}</td>
+        <td style='border:0.8px solid #000; padding:5px 8px;'>{$nombreMat}</td>
+        <td style='border:0.8px solid #000; padding:5px 8px; text-align:center;'>{$unidadMed}</td>
+    </tr>";
+        }
+
+        $html .= "
+    </tbody>
+</table>
+
+" . Firmas::html('talonario');
+
+        $mpdf = new \Mpdf\Mpdf([
+            'tempDir'       => sys_get_temp_dir(),
+            'format'        => 'LETTER',
+            'margin_top'    => 15,
+            'margin_bottom' => 15,
+            'margin_left'   => 15,
+            'margin_right'  => 15,
+        ]);
+
+        $mpdf->SetTitle('Formulario de Salida de Bodega');
+        $mpdf->showImageErrors = false;
+
+        $stylesheet = file_get_contents('css/cssregistro.css');
+        $mpdf->WriteHTML($stylesheet, 1);
+        $mpdf->WriteHTML($html, 2);
+        $mpdf->Output('salida_bodega_' . $salida->id . '.pdf', 'I');
+    }
+
+
+
+    /**
+     * Subconsulta: salidas NETAS por entrada_detalle (salidas - reingresos).
+     * Uso: ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+     */
+    private function sqlSalidasNetas(): string
+    {
+        return '(
+        SELECT sd2.id_entrada_detalle,
+               SUM(sd2.cantidad_salida - COALESCE(rei.total, 0)) as total_salido
+        FROM salidas_detalle sd2
+        LEFT JOIN (
+            SELECT id_salida_detalle, SUM(cantidad) as total
+            FROM salidas_detalle_reingreso
+            GROUP BY id_salida_detalle
+        ) rei ON rei.id_salida_detalle = sd2.id
+        GROUP BY sd2.id_entrada_detalle
+    )';
+    }
+
+    /** Salidas netas (salidas - reingresos) de un solo entrada_detalle. */
+    private function salidasNetasEntradaDetalle(int $idEntradaDetalle): int
+    {
+        $salido = (int) SalidasDetalle::where('id_entrada_detalle', $idEntradaDetalle)
+            ->sum('cantidad_salida');
+
+        $reingresado = (int) DB::table('salidas_detalle_reingreso as r')
+            ->join('salidas_detalle as sd', 'sd.id', '=', 'r.id_salida_detalle')
+            ->where('sd.id_entrada_detalle', $idEntradaDetalle)
+            ->sum('r.cantidad');
+
+        return $salido - $reingresado;
+    }
+
+    /** Reingresado por línea de salida: [id_salida_detalle => total]. */
+    private function reingresadoPorDetalle($idsSalidaDetalle)
+    {
+        return DB::table('salidas_detalle_reingreso')
+            ->whereIn('id_salida_detalle', $idsSalidaDetalle)
+            ->select('id_salida_detalle', DB::raw('SUM(cantidad) as total'))
+            ->groupBy('id_salida_detalle')
+            ->pluck('total', 'id_salida_detalle');
+    }
+
+
+}

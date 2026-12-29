@@ -1,13 +1,15 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@section('titulo', 'Quien Entrega Herramientas')
 
+@section('botones')
+    <button type="button" onclick="modalAgregar()" class="btn btn-primary btn-sm">
+        <i class="fas fa-plus-square"></i>
+        Registrar Usuario
+        </button>
+@endsection
+
+@section('content')
 <style>
     table{
         /*Ajustar tablas*/
@@ -21,20 +23,6 @@
 
 <div id="divcontenedor" style="display: none">
 
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Registrar Usuario Quien Entrega las Herramientas</h1>
-        </div>
-        <br>
-        <div class="row">
-            <button type="button" style="margin-left: 15px" onclick="modalAgregar()" class="btn btn-primary btn-sm">
-                <i class="fas fa-plus-square"></i>
-                Registrar Usuario
-            </button>
-        </div>
-
-
-    </section>
 
     <section class="content">
         <div class="container-fluid">
@@ -121,22 +109,9 @@
         </div>
     </div>
 </div>
+@endsection
 
-
-
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
-
     <script type="text/javascript">
         $(document).ready(function() {
             var ruta = "{{ URL::to('/admin/registrar/quienentrega/tabla') }}";
@@ -170,37 +145,11 @@
         }
 
         function verificarGuardar(){
-            Swal.fire({
-                title: 'Guardar Registro?',
-                text: "",
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#28a745',
-                cancelButtonColor: '#d33',
-                cancelButtonText: 'Cancelar',
-                confirmButtonText: 'Si'
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    nuevoRegistro();
-                }
-            })
+            nuevoRegistro();
         }
 
         function verificarEditar(){
-            Swal.fire({
-                title: 'Actualizar?',
-                text: "",
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#28a745',
-                cancelButtonColor: '#d33',
-                cancelButtonText: 'Cancelar',
-                confirmButtonText: 'Si'
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    editar();
-                }
-            })
+            editar();
         }
 
         function nuevoRegistro(){
@@ -319,6 +268,4 @@
 
 
     </script>
-
-
 @endsection

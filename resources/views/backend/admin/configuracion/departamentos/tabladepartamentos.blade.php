@@ -1,0 +1,28 @@
+<div class="table-responsive">
+<table id="tabla" class="table table-bordered table-hover tabla-azul w-100">
+    <thead>
+    <tr>
+        <th>Nombre</th>
+        <th class="columna-opciones">Opciones</th>
+    </tr>
+    </thead>
+    <tbody>
+    @foreach($lista as $dato)
+        <tr>
+            <td>{{ $dato->nombre }}</td>
+            <td class="text-nowrap">
+                <button type="button" class="btn btn-primary btn-xs" onclick="informacion({{ $dato->id }})">
+                    <i class="fas fa-edit"></i>&nbsp;Editar
+                </button>
+                @if($dato->salidas_count == 0)
+                    <button type="button" class="btn btn-danger btn-xs" data-id="{{ $dato->id }}"
+                            data-nombre="{{ $dato->nombre }}" onclick="borrar(this)">
+                        <i class="fas fa-trash"></i>&nbsp;Borrar
+                    </button>
+                @endif
+            </td>
+        </tr>
+    @endforeach
+    </tbody>
+</table>
+</div>

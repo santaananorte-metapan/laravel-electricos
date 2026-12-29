@@ -15,17 +15,15 @@ class UsuariosSeeder extends Seeder
     public function run()
     {
         Usuario::create([
-            'nombre' => 'Jonathan',
-            'usuario' => 'jonathan',
+            'nombre' => 'Administrador',
+            'usuario' => 'admin',
             'password' => bcrypt('1234'),
-            'activo' => 1,
         ])->assignRole('admin');
 
         Usuario::create([
-            'nombre' => 'Ramon',
-            'usuario' => 'ramon',
+            'nombre' => 'Inventario',
+            'usuario' => 'inventario',
             'password' => bcrypt('1234'),
-            'activo' => 1,
         ])->assignRole('inventario');
     }
 }

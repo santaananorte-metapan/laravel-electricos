@@ -1,12 +1,28 @@
-@extends('backend.menus.superior')
+@extends('adminlte::page')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
+@section('title', 'Historial - Salida Repuestos')
+
+@section('content_header')
+    <h1>Historial - Salida Repuestos</h1>
+@stop
+{{-- Activa plugins que necesitas --}}
+@section('plugins.Datatables', true)
+@section('plugins.DatatablesPlugins', true)
+@section('plugins.Sweetalert2', true)
+
+@include('backend.urlglobal')
+
+@section('content_top_nav_right')
+    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet"/>
     <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
     <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+    <link href="{{ asset('css/estiloToggle.css') }}" type="text/css" rel="stylesheet" />
+
+    @include('backend.nombreusuario')
+
+@endsection
+
+@section('content')
 
 <style>
     table{
@@ -19,18 +35,11 @@
 
 </style>
 
-<div id="divcontenedor" style="display: none">
-
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Historial de Salidas de Repuestos</h1>
-        </div>
-
-    </section>
+<div id="divcontenedor">
 
     <section class="content">
         <div class="container-fluid">
-            <div class="card card-gray-dark">
+            <div class="card card-blue">
                 <div class="card-header">
                     <h3 class="card-title">Listado</h3>
                 </div>
@@ -45,8 +54,6 @@
             </div>
         </div>
     </section>
-
-
 
     <!-- modal editar -->
     <div class="modal fade" id="modalEditar">
@@ -68,8 +75,8 @@
                                         <input type="hidden" id="id-editar">
                                     </div>
 
-                                    <div class="form-group">
-                                        <label>Fecha</label>
+                                    <div class="form-group" style="width: 30%">
+                                        <label>Fecha <span style="color: red">*</span></label>
                                         <input type="date" class="form-control" id="fecha-editar">
                                     </div>
 
@@ -77,7 +84,6 @@
                                         <label>Descripción</label>
                                         <input type="text" autocomplete="off" maxlength="800" class="form-control" id="descripcion-editar" placeholder="Descripción">
                                     </div>
-
 
                                 </div>
                             </div>
@@ -94,10 +100,9 @@
 </div>
 
 
+@stop
 
-
-@extends('backend.menus.footerjs')
-@section('archivos-js')
+@section('js')
 
     <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
     <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
@@ -108,17 +113,69 @@
     <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
     <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
 
-    <script type="text/javascript">
-        $(document).ready(function() {
-            var ruta = "{{ URL::to('/admin/historial/salida/repuestos/tabla') }}";
-            $('#tablaDatatable').load(ruta);
 
+    <script>
+        $(function () {
+            const ruta = "{{ url('/admin/historial/salida/repuestos/tabla') }}";
 
+            function initDataTable() {
+                // Si ya hay instancia, destrúyela antes de re-crear
+                if ($.fn.DataTable.isDataTable('#tabla')) {
+                    $('#tabla').DataTable().destroy();
+                }
 
+                // Inicializa
+                $('#tabla').DataTable({
+                    paging: true,
+                    lengthChange: true,
+                    searching: true,
+                    ordering: true,
+                    info: true,
+                    autoWidth: false,
+                    responsive: true,
+                    pagingType: "full_numbers",
+                    lengthMenu: [[100, 150, -1], [100, 150, "Todo"]],
+                    language: {
+                        sProcessing: "Procesando...",
+                        sLengthMenu: "Mostrar _MENU_ registros",
+                        sZeroRecords: "No se encontraron resultados",
+                        sEmptyTable: "Ningún dato disponible en esta tabla",
+                        sInfo: "Mostrando _START_ a _END_ de _TOTAL_ registros",
+                        sInfoEmpty: "Mostrando 0 a 0 de 0 registros",
+                        sInfoFiltered: "(filtrado de _MAX_ registros)",
+                        sSearch: "Buscar:",
+                        oPaginate: {sFirst: "Primero", sLast: "Último", sNext: "Siguiente", sPrevious: "Anterior"},
+                        oAria: {sSortAscending: ": Orden ascendente", sSortDescending: ": Orden descendente"}
+                    },
+                    dom:
+                        "<'row align-items-center'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6 text-md-right'f>>" +
+                        "tr" +
+                        "<'row align-items-center'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>"
+                });
 
-            document.getElementById("divcontenedor").style.display = "block";
+                // Estilitos
+                $('#tabla_length select').addClass('form-control form-control-sm');
+                $('#tabla_filter input').addClass('form-control form-control-sm').css('display', 'inline-block');
+            }
+
+            function cargarTabla() {
+                $('#tablaDatatable').load(ruta, function () {
+                    // AQUI debe existir exactamente un <table id="tabla"> en la parcial
+                    initDataTable();
+                });
+            }
+
+            // Primera carga
+            cargarTabla();
+
+            // Exponer recarga para tus flujos (crear/editar)
+            window.recargar = function () {
+                cargarTabla();
+            };
         });
     </script>
+
+
 
     <script>
 
@@ -139,7 +196,7 @@
             openLoading();
             document.getElementById("formulario-editar").reset();
 
-            axios.post(url+'/historial/salida/repuestos/informacion',{
+            axios.post(urlAdmin+'/admin/historial/salida/repuestos/informacion',{
                 'id': id
             })
                 .then((response) => {
@@ -179,7 +236,7 @@
             formData.append('descripcion', descripcion);
 
 
-            axios.post(url+'/historial/salida/repuestos/actualizar', formData, {
+            axios.post(urlAdmin+'/admin/historial/salida/repuestos/actualizar', formData, {
             })
                 .then((response) => {
                     closeLoading();
@@ -198,7 +255,6 @@
                     closeLoading();
                 });
         }
-
 
         function detalleHistorial(id){
 

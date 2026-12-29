@@ -1,26 +1,14 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
+@section('titulo', 'Reportes de Herramientas')
+
+@section('css-pagina')
     <link href="{{ asset('css/estiloToggle.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/main.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@endsection
 
-
-<div class="content-wrapper" id="divcc" style="display: none">
-    <!-- Content Header (Page header) -->
-    <section class="content-header">
-        <div class="container-fluid">
-
-        </div>
-    </section>
-
-    <!-- Main content -->
-    <section class="content">
+@section('content')
+<div id="divcc" style="display: none">
+            <section class="content">
         <div class="container-fluid">
             <div class="row">
                 <div class="col-md-12">
@@ -60,8 +48,8 @@
                                         <div class="col-sm-7">
                                             <div class="info-box shadow">
 
-                                                <button type="button" onclick="pdfSalidaHerramientas()" class="btn" style="margin-left: 10px; border-color: black; border-radius: 0.1px;">
-                                                    <img src="{{ asset('images/logopdf.png') }}" width="55px" height="55px">
+                                                <button type="button" onclick="pdfSalidaHerramientas()" class="btn btn-pdf">
+                                                    <img src="{{ asset('images/logopdf.png') }}" alt="" width="32" height="32">
                                                     Generar PDF
                                                 </button>
                                             </div>
@@ -78,8 +66,8 @@
                                         <div class="col-sm-7">
                                             <div class="info-box shadow">
 
-                                                <button type="button" onclick="pdfReingresoHerramientas()" class="btn" style="margin-left: 10px; border-color: black; border-radius: 0.1px;">
-                                                    <img src="{{ asset('images/logopdf.png') }}" width="55px" height="55px">
+                                                <button type="button" onclick="pdfReingresoHerramientas()" class="btn btn-pdf">
+                                                    <img src="{{ asset('images/logopdf.png') }}" alt="" width="32" height="32">
                                                     Generar PDF
                                                 </button>
                                             </div>
@@ -93,8 +81,8 @@
                                         <div class="col-sm-7">
                                             <div class="info-box shadow">
 
-                                                <button type="button" onclick="pdfNuevasHerramientas()" class="btn" style="margin-left: 10px; border-color: black; border-radius: 0.1px;">
-                                                    <img src="{{ asset('images/logopdf.png') }}" width="55px" height="55px">
+                                                <button type="button" onclick="pdfNuevasHerramientas()" class="btn btn-pdf">
+                                                    <img src="{{ asset('images/logopdf.png') }}" alt="" width="32" height="32">
                                                     Generar PDF
                                                 </button>
                                             </div>
@@ -108,8 +96,8 @@
                                         <div class="col-sm-7">
                                             <div class="info-box shadow">
 
-                                                <button type="button" onclick="pdfHerramientasDescartadas()" class="btn" style="margin-left: 10px; border-color: black; border-radius: 0.1px;">
-                                                    <img src="{{ asset('images/logopdf.png') }}" width="55px" height="55px">
+                                                <button type="button" onclick="pdfHerramientasDescartadas()" class="btn btn-pdf">
+                                                    <img src="{{ asset('images/logopdf.png') }}" alt="" width="32" height="32">
                                                     Generar PDF
                                                 </button>
                                             </div>
@@ -122,8 +110,8 @@
                                         <div class="col-sm-7">
                                             <div class="info-box shadow">
 
-                                                <button type="button" onclick="pdfInventarioActual()" class="btn" style="margin-left: 10px; border-color: black; border-radius: 0.1px;">
-                                                    <img src="{{ asset('images/logopdf.png') }}" width="55px" height="55px">
+                                                <button type="button" onclick="pdfInventarioActual()" class="btn btn-pdf">
+                                                    <img src="{{ asset('images/logopdf.png') }}" alt="" width="32" height="32">
                                                     Generar PDF
                                                 </button>
                                             </div>
@@ -142,21 +130,9 @@
 
 
 </div>
+@endsection
 
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/jquery.simpleaccordion.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
-
     <script>
         $(document).ready(function() {
             document.getElementById("divcc").style.display = "block";
@@ -270,6 +246,4 @@
 
 
     </script>
-
-
 @endsection

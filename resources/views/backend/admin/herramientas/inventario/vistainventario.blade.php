@@ -1,38 +1,17 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@section('titulo', 'Inventario de Herramientas')
 
-<style>
-    table{
-        /*Ajustar tablas*/
-        table-layout:fixed;
-    }
-    .select2-container{
-        height: 30px !important;
-    }
+@section('botones')
+    <button type="button" onclick="modalAgregar()" class="btn btn-primary btn-sm">
+        <i class="fas fa-plus-square"></i>
+        Registrar Herramienta
+        </button>
+@endsection
 
-
-</style>
-
+@section('content')
 <div id="divcontenedor" style="display: none">
 
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Inventario</h1>
-
-            <button type="button" style="margin-left: 15px" onclick="modalAgregar()" class="btn btn-primary btn-sm">
-                <i class="fas fa-plus-square"></i>
-                Registrar Herramienta
-            </button>
-
-        </div>
-    </section>
 
     <section class="content">
         <div class="container-fluid">
@@ -41,12 +20,9 @@
                     <h3 class="card-title">Listado Catálogo de Herramientas</h3>
                 </div>
                 <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-12">
-                            <div id="tablaDatatable">
-                            </div>
-                        </div>
-                    </div>
+                    @include('backend.admin.herramientas.filtros.formulario', ['campos' => ['medida', 'existencia'], 'ayuda' => 'Nombre o código…'])
+
+                    <div id="tablaDatatable"></div>
                 </div>
             </div>
         </div>
@@ -210,7 +186,7 @@
                         <div class="col-md-3">
                             <div class="form-group">
                                 <label>Cantidad a Descartar:</label>
-                                <input type="number" min="1" class="form-control" autocomplete="off" id="cantidad-descartar" maxlength="10">
+                                <input type="number" min="0.01" step="0.01" class="form-control" autocomplete="off" id="cantidad-descartar" maxlength="10">
                             </div>
                         </div>
 
@@ -226,26 +202,13 @@
         </div>
     </div>
 </div>
+@endsection
 
-
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
+    @include('backend.admin.herramientas.filtros.funciones', ['ruta' => url('/admin/inventario/herramientas/tabla')])
 
     <script type="text/javascript">
         $(document).ready(function(){
-            var ruta = "{{ URL::to('/admin/inventario/herramientas/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-
             $('#select-unidad-nuevo').select2({
                 theme: "bootstrap-5",
                 "language": {
@@ -270,11 +233,6 @@
 
     <script>
 
-        function recargar(){
-            var ruta = "{{ url('/admin/inventario/herramientas/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-        }
-
         function modalAgregar(){
             document.getElementById("formulario-nuevo").reset();
             document.getElementById('res-caracter-nuevo').innerHTML = '0/300 ';
@@ -287,37 +245,11 @@
         }
 
         function verificarGuardar(){
-            Swal.fire({
-                title: 'Guardar Herramienta?',
-                text: "",
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#28a745',
-                cancelButtonColor: '#d33',
-                cancelButtonText: 'Cancelar',
-                confirmButtonText: 'Si'
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    nuevo();
-                }
-            })
+            nuevo();
         }
 
         function verificarEditar(){
-            Swal.fire({
-                title: 'Actualizar Herramienta?',
-                text: "",
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#28a745',
-                cancelButtonColor: '#d33',
-                cancelButtonText: 'Cancelar',
-                confirmButtonText: 'Si'
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    editar();
-                }
-            })
+            editar();
         }
 
         function nuevo(){
@@ -526,15 +458,15 @@
             var cantidadRe = document.getElementById('cantidad-descartar').value;
             var descripcion = document.getElementById('descripcion-descartar').value;
 
-            var reglaNumeroEntero = /^[0-9]\d*$/;
+            var reglaCantidad = /^(\d+(\.\d{1,2})?|\.\d{1,2})$/;
 
             if(cantidadRe === ''){
                 toastr.error('Cantidad a Descartar es requerido');
                 return;
             }
 
-            if(!cantidadRe.match(reglaNumeroEntero)) {
-                toastr.error('Cantidad a Descartar debe ser número Entero y no Negativo');
+            if(!cantidadRe.match(reglaCantidad)) {
+                toastr.error('Cantidad a Descartar debe ser un número positivo con máximo 2 decimales');
                 return;
             }
 
@@ -608,6 +540,4 @@
 
 
     </script>
-
-
 @endsection

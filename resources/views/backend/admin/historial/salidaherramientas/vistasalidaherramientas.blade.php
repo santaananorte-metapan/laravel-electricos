@@ -1,32 +1,10 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@section('titulo', 'Historial de Salidas de Herramientas')
 
-<style>
-    table{
-        /*Ajustar tablas*/
-        table-layout:fixed;
-    }
-    .select2-container{
-        height: 30px !important;
-    }
-
-</style>
-
+@section('content')
 <div id="divcontenedor" style="display: none">
 
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Historial de Salidas de Herramientas</h1>
-        </div>
-
-    </section>
 
     <section class="content">
         <div class="container-fluid">
@@ -35,18 +13,13 @@
                     <h3 class="card-title">Listado</h3>
                 </div>
                 <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-12">
-                            <div id="tablaDatatable">
-                            </div>
-                        </div>
-                    </div>
+                    @include('backend.admin.herramientas.filtros.formulario', ['campos' => ['herramienta', 'recibe', 'entrega', 'desde', 'hasta']])
+
+                    <div id="tablaDatatable"></div>
                 </div>
             </div>
         </div>
     </section>
-
-
 
     <!-- modal editar -->
     <div class="modal fade" id="modalEditar">
@@ -117,55 +90,13 @@
         </div>
     </div>
 </div>
+@endsection
 
-
-
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
-
-    <script type="text/javascript">
-        $(document).ready(function() {
-            var ruta = "{{ URL::to('/admin/historial/salida/herramienta/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-
-
-            $('#select-unidad-editar').select2({
-                theme: "bootstrap-5",
-                "language": {
-                    "noResults": function(){
-                        return "Busqueda no encontrada";
-                    }
-                },
-            });
-
-            document.getElementById("divcontenedor").style.display = "block";
-        });
-    </script>
+    @include('backend.admin.herramientas.filtros.funciones', ['ruta' => url('/admin/historial/salida/herramienta/tabla')])
 
     <script>
-
-        function recargar(){
-            var ruta = "{{ url('/admin/historial/salida/herramienta/tabla') }}";
-            $('#tablaDatatable').load(ruta);
-        }
-
-        function modalAgregar(){
-            document.getElementById("formulario-nuevo").reset();
-
-            $('#modalAgregar').modal({backdrop: 'static', keyboard: false})
-        }
-
-
+        $(function () { document.getElementById("divcontenedor").style.display = "block"; });
 
         function informacion(id){
             openLoading();
@@ -278,6 +209,45 @@
 
 
 
+        function borrar(id){
+            Swal.fire({
+                title: '¿Borrar esta salida?',
+                text: 'Las herramientas entregadas volverán a la bodega. No se puede deshacer.',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#6c757d',
+                cancelButtonText: 'Cancelar',
+                confirmButtonText: 'Sí, borrar'
+            }).then((result) => {
+                if(!result.isConfirmed) return;
+
+                openLoading();
+                axios.post(url+'/historial/salida/herramienta/borrar', { 'id': id })
+                    .then((response) => {
+                        closeLoading();
+                        if(response.data.success === 1){
+                            toastr.success('Salida borrada');
+                            recargar();
+                        }else if(response.data.success === 3){
+                            Swal.fire({
+                                title: 'No se puede borrar',
+                                text: 'Esta salida ya tiene reingresos o descartes registrados.',
+                                icon: 'warning',
+                                confirmButtonColor: '#2156af',
+                                confirmButtonText: 'Entendido'
+                            });
+                        }else{
+                            toastr.error('Error al borrar');
+                        }
+                    })
+                    .catch((error) => {
+                        closeLoading();
+                        toastr.error('Error al borrar');
+                    });
+            });
+        }
+
         function detalleHistorial(id){
             window.location.href="{{ url('/admin/historial/salida/herramientas/detalle') }}/" + id;
         }
@@ -285,6 +255,4 @@
 
 
     </script>
-
-
 @endsection

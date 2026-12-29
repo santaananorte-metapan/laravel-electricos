@@ -16,15 +16,15 @@ class RolesSeeder extends Seeder
     public function run()
     {
         // Administrador
-        $roleAdmin = Role::create(['name' => 'admin']);
+        $roleAdmin = Role::create(['name' => 'admin', 'guard_name' => 'admin']);
 
         // Inventario
-        $roleInventario = Role::create(['name' => 'inventario']);
+        $roleInventario = Role::create(['name' => 'inventario', 'guard_name' => 'admin']);
 
 
         // solo para administrador
         Permission::create(['name' => 'sidebar.roles.y.permisos', 'description' => 'sidebar seccion roles y permisos'])->syncRoles($roleAdmin);
-        Permission::create(['name' => 'sidebar.catalogo', 'description' => 'contenedor de catalogo'])->syncRoles($roleInventario);
+        Permission::create(['name' => 'sidebar.inventario', 'description' => 'contenedor de catalogo'])->syncRoles($roleInventario);
 
 
 

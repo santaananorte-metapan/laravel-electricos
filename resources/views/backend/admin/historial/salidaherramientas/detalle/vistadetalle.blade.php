@@ -1,13 +1,8 @@
-@extends('backend.menus.superior')
+@extends('backend.plantilla')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
-    <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+@section('titulo', 'Detalle de Historial Salidas de Herramientas')
 
+@section('content')
 <style>
     table{
         /*Ajustar tablas*/
@@ -21,12 +16,6 @@
 
 <div id="divcontenedor" style="display: none">
 
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Detalle de Historial Salidas de Herramientas</h1>
-        </div>
-
-    </section>
 
 
     <section class="content">
@@ -50,22 +39,9 @@
 
 
 </div>
+@endsection
 
-
-
-
-@extends('backend.menus.footerjs')
 @section('archivos-js')
-
-    <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
-
-    <script src="{{ asset('js/toastr.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/axios.min.js') }}" type="text/javascript"></script>
-    <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alertaPersonalizada.js') }}"></script>
-    <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
-
     <script type="text/javascript">
         $(document).ready(function() {
 
@@ -84,6 +60,4 @@
 
 
     </script>
-
-
 @endsection

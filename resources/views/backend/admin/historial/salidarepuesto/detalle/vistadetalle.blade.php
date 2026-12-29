@@ -1,12 +1,27 @@
-@extends('backend.menus.superior')
+@extends('adminlte::page')
 
-@section('content-admin-css')
-    <link href="{{ asset('css/adminlte.min.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/dataTables.bootstrap4.css') }}" type="text/css" rel="stylesheet" />
-    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet" />
+@section('title', 'Historial - Salida Repuestos / Detalle')
+
+@section('content_header')
+    <h1>Historial - Salida Repuestos / Detalle</h1>
+@stop
+{{-- Activa plugins que necesitas --}}
+@section('plugins.Datatables', true)
+@section('plugins.DatatablesPlugins', true)
+@section('plugins.Sweetalert2', true)
+
+@include('backend.urlglobal')
+
+@section('content_top_nav_right')
+    <link href="{{ asset('css/toastr.min.css') }}" type="text/css" rel="stylesheet"/>
     <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
     <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
-@stop
+    <link href="{{ asset('css/estiloToggle.css') }}" type="text/css" rel="stylesheet" />
+
+    @include('backend.nombreusuario')
+@endsection
+
+@section('content')
 
 <style>
     table{
@@ -19,18 +34,10 @@
 
 </style>
 
-<div id="divcontenedor" style="display: none">
-
-    <section class="content-header">
-        <div class="row">
-            <h1 style="margin-left: 5px">Detalle de Historial Salidas de Repuestos</h1>
-        </div>
-
-    </section>
-
+<div id="divcontenedor">
     <section class="content">
         <div class="container-fluid">
-            <div class="card card-gray-dark">
+            <div class="card card-blue">
                 <div class="card-header">
                     <h3 class="card-title">Listado</h3>
                 </div>
@@ -45,16 +52,11 @@
             </div>
         </div>
     </section>
-
-
-
 </div>
 
+@stop
 
-
-
-@extends('backend.menus.footerjs')
-@section('archivos-js')
+@section('js')
 
     <script src="{{ asset('js/jquery.dataTables.js') }}" type="text/javascript"></script>
     <script src="{{ asset('js/dataTables.bootstrap4.js') }}" type="text/javascript"></script>
@@ -72,16 +74,8 @@
             var ruta = "{{ URL::to('/admin/historial/salida/repuestos/detalletabla') }}/" + id;
             $('#tablaDatatable').load(ruta);
 
-
             document.getElementById("divcontenedor").style.display = "block";
         });
-    </script>
-
-    <script>
-
-
-
-
     </script>
 
 
