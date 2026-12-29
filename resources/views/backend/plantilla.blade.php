@@ -34,18 +34,9 @@
 @endsection
 
 @section('js')
-    {{-- Cerrar sesión desde el menú: se envía por POST con el token CSRF --}}
-    <form id="form-cerrar-sesion" action="{{ route('admin.logout') }}" method="POST" style="display:none">@csrf</form>
-
     <script>
         // Raíz de las peticiones: sirve en local y cuando el sistema está dentro de una carpeta
         var url = "{{ url('/admin') }}";
-
-        document.addEventListener('click', function (e) {
-            if (!e.target.closest('#menu-cerrar-sesion')) return;
-            e.preventDefault();
-            document.getElementById('form-cerrar-sesion').submit();
-        });
     </script>
     <script src="{{ asset('js/jquery.dataTables.js') }}"></script>
     <script src="{{ asset('js/dataTables.bootstrap4.js') }}"></script>
